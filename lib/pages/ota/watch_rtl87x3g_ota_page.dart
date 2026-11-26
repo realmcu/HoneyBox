@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -53,6 +54,7 @@ class WatchRtl87x3gOtaPage extends ConsumerStatefulWidget {
 }
 
 class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
+  bool _handoffReady = false;
   String? _firmwarePath;
   Object? _error;
   bool _isJw = false;
@@ -81,9 +83,17 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
       _isJw = connected.isJw;
       _ownerApp = connected.ownerApp;
       await ref.read(bleNotifierProvider.notifier).disconnect();
+      if (kDebugMode) {
+        if (!mounted) return;
+        setState(() => _handoffReady = true);
+        return;
+      }
       final path = await stageWatchRtl87x3gBundledFirmware();
       if (!mounted) return;
-      setState(() => _firmwarePath = path);
+      setState(() {
+        _firmwarePath = path;
+        _handoffReady = true;
+      });
     } catch (error) {
       if (!mounted) return;
       ref.read(otaInProgressProvider.notifier).state = false;
@@ -159,8 +169,7 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
       );
     }
 
-    final path = _firmwarePath;
-    if (path == null) {
+    if (!_handoffReady) {
       return const Scaffold(
         body: Center(
           child: Column(
@@ -186,9 +195,11 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
               rssi: 0,
             ),
             target: OtaTarget.rtl87x3g,
-            initialFirmwarePath: path,
-            initialFirmwareName: watchRtl87x3gBundledFirmwareName,
-            fixedFirmware: true,
+            initialFirmwarePath: _firmwarePath,
+            initialFirmwareName: _firmwarePath != null
+                ? watchRtl87x3gBundledFirmwareName
+                : null,
+            fixedFirmware: !kDebugMode,
             autoVerify: true,
             onFinished: _handleFinished,
           ),

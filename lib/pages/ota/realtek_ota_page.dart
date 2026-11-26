@@ -706,28 +706,41 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
     super.dispose();
   }
 
+  Future<void> _applyFirmwareSelection({
+    required String? path,
+    required String name,
+    required String okStatus,
+  }) async {
+    final restart = path != null && (_pendingVerification || _postcheck != null);
+    setState(() {
+      if (restart) {
+        _pendingVerification = false;
+        _postcheck = null;
+        _targetVersion = null;
+        _expectedIcType = null;
+      }
+      _path = path;
+      _name = name;
+      _status = path == null ? '无法读取所选文件' : okStatus;
+      _progress = null;
+      _checks = const [];
+    });
+    if (restart && path != null) await _prepare();
+  }
+
   Future<void> _choose() async {
-    if (_recoveryLocked || _pendingVerification || _loadingRecovery) return;
+    if (_recoveryLocked || _pendingVerification || _loadingRecovery) {
+      return;
+    }
     try {
       final result = await FilePicker.platform.pickFiles(type: FileType.any);
       if (!mounted || result == null) return;
       final file = result.files.single;
-      final restart =
-          file.path != null && (_pendingVerification || _postcheck != null);
-      setState(() {
-        if (restart) {
-          _pendingVerification = false;
-          _postcheck = null;
-          _targetVersion = null;
-          _expectedIcType = null;
-        }
-        _path = file.path;
-        _name = file.name;
-        _status = file.path == null ? '无法读取所选文件' : '已选择固件';
-        _progress = null;
-        _checks = const [];
-      });
-      if (restart && file.path != null) await _prepare();
+      await _applyFirmwareSelection(
+        path: file.path,
+        name: file.name,
+        okStatus: '已选择固件',
+      );
     } catch (error) {
       if (mounted) setState(() => _status = '选择文件失败：$error');
     }
