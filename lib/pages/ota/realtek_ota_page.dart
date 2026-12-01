@@ -162,6 +162,9 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
   final Stopwatch _transferClock = Stopwatch();
   Timer? _metricsTicker;
   int? _firmwareBytes;
+  /// Last time the platform said anything. A run that goes quiet is stuck, not
+  /// slow: every phase emits progress, so silence means a dropped GATT op.
+  DateTime? _lastEventAt;
 
   void _startMetrics() {
     _metricsTicker?.cancel();
@@ -170,8 +173,37 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
       ..start();
     _transferClock.reset();
     _metricsTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_running && _lastEventAt != null) {
+        final quiet = DateTime.now().difference(_lastEventAt!);
+        if (quiet > _stallTimeout) {
+          _lastEventAt = null;
+          _onRunStalled(quiet);
+          return;
+        }
+      }
       if (mounted) setState(() {});
     });
+  }
+
+  static const _stallTimeout = Duration(seconds: 120);
+
+  /// Turns a silent run into a visible failure instead of leaving the page on
+  /// the last status it happened to emit.
+  void _onRunStalled(Duration quiet) {
+    final session = _session;
+    setState(() {
+      _running = false;
+      _ready = false;
+      _status = '升级超时：设备 ${quiet.inSeconds} 秒无响应，请靠近手表后重试';
+    });
+    _stopMetrics();
+    _releaseOwnership();
+    _clearOtaInProgress();
+    if (session != null) {
+      _saveTerminal(session.phase,
+          message: '升级超时：设备无响应', category: OtaFailureCategory.timeout);
+    }
+    unawaited(_finishRun(OtaOutcome.failed));
   }
 
   void _stopMetrics() {
@@ -246,7 +278,9 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
       if (mounted) {
         setState(() => _loadingRecovery = false);
         if (_platform.supported) {
-          if (_recoveryLocked && _pendingVerification) {
+          if (_recoveryLocked &&
+              _pendingVerification &&
+              (_recoveryRecord?.appVersionPostcheck ?? true)) {
             // Reconnect and resolve the interrupted run automatically. This
             // keeps OTA entry from landing on a disconnected recovery screen.
             unawaited(_verify());
@@ -294,6 +328,7 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
         firmwareSha256: _firmwareSha256,
         targetVersion: _targetVersion,
         expectedIcType: _expectedIcType,
+        appVersionPostcheck: _requiresAppVersionPostcheck,
         phaseHistory: [..._phaseHistory, OtaPhaseEntry(session.phase, now)]);
     final repository = ref.read(otaRepositoryProvider.future);
     _saveQueue = _saveQueue.then((_) async {
@@ -405,6 +440,7 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
         final session = _session;
         if (session == null || event['sessionId'] is! String) return;
         if (event['sessionId'] != session.id) return;
+        _lastEventAt = DateTime.now();
         final disconnected =
             event['disconnected'] == true || event['message'] == '设备已断开';
         if (disconnected) {

@@ -76,6 +76,15 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
   String? _sessionId;
   String? _normalDeviceId;
   int _mtu = kMinAttMtu;
+
+  /// GATT calls on this stack can hang instead of failing: a dropped link or a
+  /// device that never advertises leaves the future pending forever, and the
+  /// page then sits on the last status it emitted. Every step gets a deadline.
+  static Future<T> _guard<T>(Future<T> op, Duration limit, String what) =>
+      op.timeout(
+        limit,
+        onTimeout: () => throw StateError('$what 超时（${limit.inSeconds}s）'),
+      );
   bool _ownsConnection = false;
   bool _switchingToOtaMode = false;
   bool _prepared = false;
@@ -111,7 +120,8 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
         license: License.nonprofit,
         timeout: const Duration(seconds: 30),
       );
-      final services = await _device!.discoverServices();
+      final services = await _guard(
+          _device!.discoverServices(), const Duration(seconds: 20), '发现 OTA 服务');
       _packet = _findCharacteristic(services, _dfuPacket);
       _control = _findCharacteristic(services, _dfuControl);
       _otaEnterCharacteristic = _findCharacteristic(services, _otaEnter);
@@ -120,7 +130,8 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
       }
       _mtu = await negotiatePlatformMtu(_device!.remoteId, desired: 517);
       final info = _findCharacteristic(services, _deviceInfo);
-      final rawInfo = Uint8List.fromList(await info.read());
+      final rawInfo = Uint8List.fromList(await _guard(
+          info.read(), const Duration(seconds: 10), '读取设备信息'));
       if (rawInfo.length < 14 ||
           rawInfo[0] != rtl87x3gIcType ||
           rawInfo[10] | (rawInfo[11] << 8) != rtl87x3gControlHeaderOffset) {
@@ -137,7 +148,8 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
           reply.complete(Uint8List.fromList(value));
         }
       });
-      await _control!.setNotifyValue(true);
+      await _guard(
+          _control!.setNotifyValue(true), const Duration(seconds: 10), '启用状态通知');
       _listenConnectionState();
       _prepared = true;
       _emit(sessionId, message: '设备已连接，请选择匹配的固件', ready: true);
@@ -295,31 +307,54 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
     _switchingToOtaMode = true;
     try {
       final device = _device;
-      final disconnected = device?.connectionState.firstWhere(
-        (s) => s == BluetoothConnectionState.disconnected,
-      );
-      try {
-        await switchCharacteristic.write([0x01], withoutResponse: true);
-      } catch (error) {
-        debugPrint('RTL87x3G FFD1 switch write ended with disconnect: $error');
-      }
-      if (device?.isConnected == true) {
+      // The switch write is fire-and-forget, so a dropped write looks exactly
+      // like a successful one. Re-issue it while the link is still up instead
+      // of parking the page on "正在切换升级模式".
+      var switched = false;
+      for (var attempt = 1; attempt <= 3 && !switched; attempt++) {
+        final disconnected = device?.connectionState.firstWhere(
+          (s) => s == BluetoothConnectionState.disconnected,
+        );
         try {
-          await disconnected!.timeout(const Duration(seconds: 20));
-        } on TimeoutException {
-          throw StateError('设备未在切换 OTA 模式后断开');
+          await switchCharacteristic.write([0x01], withoutResponse: true);
+        } catch (error) {
+          debugPrint('RTL87x3G FFD1 switch write ended with disconnect: $error');
         }
+        if (device?.isConnected != true) {
+          switched = true;
+          break;
+        }
+        try {
+          await disconnected!.timeout(const Duration(seconds: 8));
+          switched = true;
+        } on TimeoutException {
+          debugPrint(
+              'RTL87x3G FFD1 switch attempt $attempt did not reset the device');
+          final sessionId = _sessionId;
+          if (sessionId != null) {
+            _emit(sessionId,
+                message: '设备未响应切换命令，正在重试（$attempt/3）');
+          }
+          await Future<void>.delayed(const Duration(seconds: 2));
+        }
+      }
+      if (!switched) {
+        throw StateError('设备未进入 OTA 模式（切换命令没有触发重启），请靠近手表后重试');
       }
       await _cleanupConnection();
       await Future<void>.delayed(const Duration(seconds: 3));
 
       _device = await _findOtaDevice(deviceId);
       _ownsConnection = true;
-      await _device!.connect(
-        license: License.nonprofit,
-        timeout: const Duration(seconds: 30),
-      );
-      final services = await _device!.discoverServices();
+      await _guard(
+          _device!.connect(
+            license: License.nonprofit,
+            timeout: const Duration(seconds: 30),
+          ),
+          const Duration(seconds: 35),
+          '连接升级服务');
+      final services = await _guard(
+          _device!.discoverServices(), const Duration(seconds: 20), '发现 OTA 服务');
       _packet = _findCharacteristic(services, _dfuPacket);
       _control = _findCharacteristic(services, _dfuControl);
       _mtu = await negotiatePlatformMtu(_device!.remoteId, desired: 517);
@@ -341,7 +376,8 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
           reply.complete(Uint8List.fromList(value));
         }
       });
-      await _control!.setNotifyValue(true);
+      await _guard(
+          _control!.setNotifyValue(true), const Duration(seconds: 10), '启用状态通知');
       _listenConnectionState();
     } finally {
       _switchingToOtaMode = false;
@@ -521,10 +557,14 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
     _ownsConnection = false;
     if (device != null && device.isConnected) {
       try {
-        if (control != null) await control.setNotifyValue(false);
+        if (control != null) {
+          await _guard(control.setNotifyValue(false), const Duration(seconds: 5),
+              '关闭状态通知');
+        }
       } catch (_) {}
       try {
-        await device.disconnect();
+        await _guard(
+            device.disconnect(), const Duration(seconds: 5), '断开连接');
       } catch (_) {}
     }
   }

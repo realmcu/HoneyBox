@@ -9,7 +9,35 @@ const int rtl87x3gIcType = 0x13;
 const int rtl87x3gAppBankSize = 0x180000;
 const int rtl87x3gUserData1Capacity = 0x00B2F000;
 
-/// A bare RTL87x3G DFU image (MCUAPP or USER_DATA1).
+/// Images that own a slot in the OTA bank, with the partition capacity taken
+/// from `flash_map.ini` `[OTABank]`. OCCD (0x278E) and the pre-images that live
+/// outside the bank are not listed: the firmware refuses those ids.
+const Map<int, String> rtl87x3gOtaImageNames = {
+  0x2793: 'MCUAPP',
+  0x2794: 'DSP System',
+  0x2795: 'DSP APP',
+  0x2796: 'APP Config',
+  0x2797: 'DSP Config',
+  0x2798: 'ANC/VPData',
+  0x279C: 'Sys Patch',
+  0x279D: 'Stack Patch',
+  rtl87x3gUserData1ImageId: 'USER_DATA1',
+};
+
+const Map<int, int> rtl87x3gOtaImageCapacity = {
+  0x2793: rtl87x3gAppBankSize,
+  0x2794: 0x0009E000,
+  0x2795: 0x00040000,
+  0x2796: 0x00002000,
+  0x2797: 0x0000A000,
+  0x2798: 0x00032000,
+  0x279C: 0x00022000,
+  0x279D: 0x00032000,
+  rtl87x3gUserData1ImageId: rtl87x3gUserData1Capacity,
+};
+
+/// A bare RTL87x3G DFU image: MCUAPP, USER_DATA1, or another image that owns
+/// a slot in the OTA bank (DSP app/sys, DSP/APP config, patches, VPData).
 ///
 /// The file already contains the 1 KiB `IMGHDR` image header. It is not the
 /// 512-byte MP wrapper used by the existing RTL8762/S200 path.
@@ -28,13 +56,10 @@ final class Rtl87x3gFirmwareImage {
 
   bool get isMcuApp => imageId == rtl87x3gMcuAppImageId;
   bool get isUserData1 => imageId == rtl87x3gUserData1ImageId;
+  bool get isSupportedOtaImage => rtl87x3gOtaImageNames.containsKey(imageId);
   int get maxImageSize =>
-      isUserData1 ? rtl87x3gUserData1Capacity : rtl87x3gAppBankSize;
-  String get kindName => switch (imageId) {
-        rtl87x3gMcuAppImageId => 'MCUAPP',
-        rtl87x3gUserData1ImageId => 'USER_DATA1',
-        _ => 'UNKNOWN',
-      };
+      rtl87x3gOtaImageCapacity[imageId] ?? rtl87x3gAppBankSize;
+  String get kindName => rtl87x3gOtaImageNames[imageId] ?? 'UNKNOWN';
 
   const Rtl87x3gFirmwareImage({
     required this.bytes,
@@ -80,11 +105,9 @@ final class Rtl87x3gFirmwareImage {
       rtl87x3gControlHeaderOffset + 12,
       Endian.little,
     );
-    if (imageId != rtl87x3gMcuAppImageId &&
-        imageId != rtl87x3gUserData1ImageId) {
+    if (!rtl87x3gOtaImageNames.containsKey(imageId)) {
       throw FormatException(
-        '不支持的镜像 ID(MCUAPP=0x${rtl87x3gMcuAppImageId.toRadixString(16)}, '
-        'USER_DATA1=0x${rtl87x3gUserData1ImageId.toRadixString(16)})：'
+        '不支持的镜像 ID（OTA bank 内没有该镜像的分区）：'
         '0x${imageId.toRadixString(16)}',
       );
     }
@@ -179,7 +202,9 @@ final class Rtl87x3gOtaPackage {
     var terminated = false;
     while (offset + 2 <= mpHeaderSize) {
       final id = source[offset] | (source[offset + 1] << 8);
-      if (id == 0) {
+      // 0x0000 terminates the list; erased flash padding (0xFFFF) does too.
+      // The VPData package is padded this way after its last real TLV.
+      if (id == 0 || id == 0xFFFF) {
         terminated = true;
         break;
       }
@@ -212,12 +237,19 @@ final class Rtl87x3gOtaPackage {
 
     final mpImageId = number(0x12, 2);
     final mpImageSize = number(0x14, 4);
-    if (mpImageSize != source.length - mpHeaderSize) {
+    if (mpImageSize > source.length - mpHeaderSize) {
       throw FormatException(
-        'MP ImageSize=$mpImageSize，实际镜像=${source.length - mpHeaderSize}',
+        'MP ImageSize=$mpImageSize 超过文件剩余 ${source.length - mpHeaderSize}',
       );
     }
-    final imageBytes = Uint8List.sublistView(source, mpHeaderSize);
+    // Some packages ship trailing padding after the image (the DSP config
+    // image is 612 bytes longer than its MP ImageSize); flash whatever the
+    // MP header declares and ignore the padding.
+    final imageBytes = Uint8List.sublistView(
+      source,
+      mpHeaderSize,
+      mpHeaderSize + mpImageSize,
+    );
     final image = Rtl87x3gFirmwareImage.parse(imageBytes);
     if (mpImageId != image.imageId) {
       throw FormatException(

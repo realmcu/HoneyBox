@@ -32,6 +32,9 @@ class OtaSessionRecord {
   final int? targetVersion, expectedIcType;
   final OtaFailure? failure;
   final String deviceIdMasked, firmwareName, firmwareSha256;
+  /// Only an MCUAPP image changes the version the device reports back, so the
+  /// post-OTA version check is meaningless for DSP / config / patch images.
+  final bool appVersionPostcheck;
   final String _deviceId;
   final List<OtaPhaseEntry> phaseHistory;
   OtaSessionRecord(
@@ -43,6 +46,7 @@ class OtaSessionRecord {
       this.failure,
       this.targetVersion,
       this.expectedIcType,
+      this.appVersionPostcheck = true,
       required String deviceIdMasked,
       required String firmwareName,
       required this.firmwareSha256,
@@ -64,6 +68,7 @@ class OtaSessionRecord {
         'outcome': outcome?.name,
         if (targetVersion != null) 'targetVersion': targetVersion,
         if (expectedIcType != null) 'expectedIcType': expectedIcType,
+        'appVersionPostcheck': appVersionPostcheck,
         'deviceIdMasked': deviceIdMasked,
         'firmwareName': firmwareName,
         'firmwareSha256': RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(firmwareSha256)
@@ -98,6 +103,7 @@ class OtaSessionRecord {
             : OtaOutcome.values.byName(json['outcome'] as String),
         targetVersion: json['targetVersion'] as int?,
         expectedIcType: json['expectedIcType'] as int?,
+        appVersionPostcheck: json['appVersionPostcheck'] as bool? ?? true,
         deviceIdMasked: json['deviceIdMasked'] as String,
         firmwareName: json['firmwareName'] as String,
         firmwareSha256: json['firmwareSha256'] as String,

@@ -93,7 +93,7 @@ final class Rtl87x3gFirmwareParser implements FirmwareParser {
           'mpWrapped': mpWrapped,
           'mpImageId': mpWrapped ? image.imageId : null,
           'mpImageSize': mpWrapped ? image.imageSize : null,
-          'contentKind': image.isUserData1 ? 'userData1' : 'mcuApp',
+          'contentKind': image.isUserData1 ? 'userData1' : image.kindName,
           'requiresAppVersionPostcheck': image.isMcuApp,
           'images': [
             {
