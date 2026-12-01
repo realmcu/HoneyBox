@@ -530,7 +530,7 @@ class _WatchFactoryPageState extends ConsumerState<WatchFactoryPage> {
                               Theme.of(context).colorScheme.error,
                             _ => Theme.of(context).colorScheme.outline,
                           },
-                    ),
+                        ),
                   ),
                   if (_recordDataPackets > 0) ...[
                     const SizedBox(height: 4),

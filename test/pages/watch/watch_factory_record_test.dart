@@ -169,8 +169,8 @@ void main() {
 
     await tester.tap(find.byKey(const Key('watch-factory-record-stop')));
     await tester.pump();
-    expect(manager.sent.last,
-        Uint8List.fromList([0x14, 0x00, 0x04, 0x00, 0x00]));
+    expect(
+        manager.sent.last, Uint8List.fromList([0x14, 0x00, 0x04, 0x00, 0x00]));
 
     manager.notifications.add(Uint8List.fromList([
       0x14,

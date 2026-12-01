@@ -52,6 +52,7 @@ void main() {
       bitsPerSample: 16,
       startedAt: DateTime(2026, 11, 25, 16, 31),
     );
-    expect((await second.finish(stop))!.path, endsWith('20261125_163045_1.wav'));
+    expect(
+        (await second.finish(stop))!.path, endsWith('20261125_163045_1.wav'));
   });
 }

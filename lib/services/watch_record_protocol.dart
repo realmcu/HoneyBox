@@ -95,7 +95,8 @@ abstract final class WatchRecordProtocol {
       final frameLength = (value[offset] << 8) | value[offset + 1];
       offset += 2;
       if (frameLength == 0 || offset + frameLength > value.length) return null;
-      frames.add(Uint8List.fromList(value.sublist(offset, offset + frameLength)));
+      frames
+          .add(Uint8List.fromList(value.sublist(offset, offset + frameLength)));
       offset += frameLength;
     }
     if (offset != value.length) return null;
