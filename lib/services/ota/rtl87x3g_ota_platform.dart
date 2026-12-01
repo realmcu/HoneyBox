@@ -152,13 +152,13 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
     if (!_prepared || _running || _closing) {
       throw StateError('OTA 会话未准备或已启动');
     }
-    final package = Rtl87x3gOtaPackage.parse(
+    final image = Rtl87x3gFirmwareImage.parseOtaFile(
       await File(filePath).readAsBytes(),
     );
-    final noun = package.image.isUserData1 ? 'UI 资源' : '固件';
+    final noun = image.isUserData1 ? 'UI 资源' : '固件';
     _running = true;
     _emit(_sessionId!, message: '开始传输$noun', progress: 0, ready: false);
-    unawaited(_run(package.image));
+    unawaited(_run(image));
   }
 
   Future<void> _run(Rtl87x3gFirmwareImage image) async {

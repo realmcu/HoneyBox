@@ -96,6 +96,14 @@ void main() {
     expect(package.mpImageId, rtl87x3gUserData1ImageId);
   });
 
+  test('OTA file parser accepts a bare USER_DATA1 image', () {
+    final image = Rtl87x3gFirmwareImage.parseOtaFile(
+      buildImage(imageId: rtl87x3gUserData1ImageId),
+    );
+    expect(image.imageId, rtl87x3gUserData1ImageId);
+    expect(image.isUserData1, isTrue);
+  });
+
   test('parser accepts matching device and reports target version', () async {
     final directory = await Directory.systemTemp.createTemp('rtl87x3g-ota-');
     final file = File('${directory.path}/app.bin');

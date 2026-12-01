@@ -31,7 +31,7 @@ void main() {
     expect(package.image.imageId, rtl87x3gMcuAppImageId);
   });
 
-  test('bundled Watch UI resource is a USER_DATA1 MP OTA image', () async {
+  test('bundled Watch UI resource is the USER_DATA1 ROMFS image', () async {
     final directory =
         await Directory.systemTemp.createTemp('watch-ota-user-data-');
     addTearDown(() => directory.delete(recursive: true));
@@ -40,11 +40,13 @@ void main() {
       directory: directory,
       userData: true,
     );
-    final package = Rtl87x3gOtaPackage.parse(await File(path).readAsBytes());
+    final bytes = await File(path).readAsBytes();
+    final image = Rtl87x3gFirmwareImage.parseOtaFile(bytes);
 
-    expect(package.mpImageSize, greaterThan(6000000));
-    expect(package.image.icType, rtl87x3gIcType);
-    expect(package.image.imageId, rtl87x3gUserData1ImageId);
+    expect(String.fromCharCodes(bytes.sublist(0, 6)), 'IMGHDR');
+    expect(image.imageSize, greaterThan(6000000));
+    expect(image.icType, rtl87x3gIcType);
+    expect(image.imageId, rtl87x3gUserData1ImageId);
   });
 
   group('watchOtaResultMessage', () {

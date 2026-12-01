@@ -17,13 +17,12 @@ import 'realtek_ota_page.dart';
 const watchRtl87x3gBundledAppFirmwareAsset =
     'assets/ota/watch_rtl8773g_app_mp.bin';
 const watchRtl87x3gBundledUserDataFirmwareAsset =
-    'assets/ota/watch_rtl8773g_user_data1_mp.bin';
+    'assets/ota/app_romfs_0x704D1400_USER_DATA1.bin';
 const watchRtl87x3gBundledFirmwareName = 'Watch 内置固件';
 const watchRtl87x3gBundledUserDataFirmwareName = 'Watch 内置 UI 资源';
 
-/// Lowers the Realtek MP OTA package bundled in the APK into a file the OTA
-/// transport can read. The MP package (not the bare download image) is what
-/// the device expects.
+/// Lowers the bundled OTA image into a file the OTA transport can read. The App
+/// image is MP-wrapped; the UI resource build is a bare USER_DATA1 IMGHDR image.
 Future<String> stageWatchRtl87x3gBundledFirmware({
   Directory? directory,
   bool userData = false,
@@ -32,7 +31,7 @@ Future<String> stageWatchRtl87x3gBundledFirmware({
       ? watchRtl87x3gBundledUserDataFirmwareAsset
       : watchRtl87x3gBundledAppFirmwareAsset;
   final fileName = userData
-      ? 'watch_rtl8773g_user_data1_mp.bin'
+      ? 'app_romfs_0x704D1400_USER_DATA1.bin'
       : 'watch_rtl87x3g_app_mp.bin';
   final data = await rootBundle.load(asset);
   final targetDirectory = directory ?? await getTemporaryDirectory();

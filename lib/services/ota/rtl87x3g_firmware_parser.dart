@@ -13,8 +13,10 @@ final class Rtl87x3gFirmwareParser implements FirmwareParser {
     DeviceCapabilities capabilities,
   ) async {
     try {
-      final package = Rtl87x3gOtaPackage.parse(await File(path).readAsBytes());
-      final image = package.image;
+      final bytes = await File(path).readAsBytes();
+      final mpWrapped =
+          bytes.length >= 2 && bytes[0] == 0x01 && bytes[1] == 0x00;
+      final image = Rtl87x3gFirmwareImage.parseOtaFile(bytes);
       final deviceIc = capabilities.otaDeviceInfo?.icType ??
           capabilities.icType ??
           capabilities.expectedIcType;
@@ -59,7 +61,8 @@ final class Rtl87x3gFirmwareParser implements FirmwareParser {
         OtaCheck(
           'format',
           OtaCheckStatus.pass,
-          '固件格式通过：Realtek MP + RTL87x3G IMGHDR + ${image.kindName}',
+          '固件格式通过：${mpWrapped ? 'Realtek MP + ' : ''}'
+              'RTL87x3G IMGHDR + ${image.kindName}',
         ),
         OtaCheck(
           'compatibility',
@@ -86,9 +89,10 @@ final class Rtl87x3gFirmwareParser implements FirmwareParser {
       ];
       return FirmwareParseResult(
         rawStatus: {
-          'type': 'Realtek MP + RTL87x3G IMGHDR',
-          'mpImageId': package.mpImageId,
-          'mpImageSize': package.mpImageSize,
+          'type': '${mpWrapped ? 'Realtek MP + ' : ''}RTL87x3G IMGHDR',
+          'mpWrapped': mpWrapped,
+          'mpImageId': mpWrapped ? image.imageId : null,
+          'mpImageSize': mpWrapped ? image.imageSize : null,
           'contentKind': image.isUserData1 ? 'userData1' : 'mcuApp',
           'requiresAppVersionPostcheck': image.isMcuApp,
           'images': [
