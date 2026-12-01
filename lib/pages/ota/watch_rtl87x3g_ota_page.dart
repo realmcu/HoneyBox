@@ -68,6 +68,7 @@ class WatchRtl87x3gOtaPage extends ConsumerStatefulWidget {
 }
 
 class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
+  StateController<bool>? _otaInProgressCtl;
   bool _handoffReady = false;
   String? _firmwarePath;
   Object? _error;
@@ -75,6 +76,11 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
   String? _ownerApp;
   bool _finishing = false;
   String? _stage;
+
+  StateController<bool> _otaInProgress() {
+    _otaInProgressCtl ??= ref.read(otaInProgressProvider.notifier);
+    return _otaInProgressCtl!;
+  }
 
   @override
   void initState() {
@@ -87,7 +93,7 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
   Future<void> _prepareHandoff() async {
     // Keep the Watch root from popping this route while the normal connection
     // is intentionally released for OTA mode.
-    ref.read(otaInProgressProvider.notifier).state = true;
+    _otaInProgress().state = true;
     try {
       final connected = ref.read(connectedDeviceProvider);
       if (connected == null || connected.deviceId != widget.deviceId) {
@@ -97,11 +103,6 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
       _isJw = connected.isJw;
       _ownerApp = connected.ownerApp;
       await ref.read(bleNotifierProvider.notifier).disconnect();
-      if (kDebugMode && !widget.resourceOta) {
-        if (!mounted) return;
-        setState(() => _handoffReady = true);
-        return;
-      }
       final path = await stageWatchRtl87x3gBundledFirmware(
         userData: widget.resourceOta,
       );
@@ -112,7 +113,7 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
       });
     } catch (error) {
       if (!mounted) return;
-      ref.read(otaInProgressProvider.notifier).state = false;
+      _otaInProgress().state = false;
       setState(() => _error = error);
     }
   }
@@ -132,19 +133,37 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
       detail: message,
       reconnected: reconnected,
     );
-    ref.read(otaInProgressProvider.notifier).state = false;
+    _otaInProgress().state = false;
     Navigator.of(context).pop(outcome);
+  }
+
+  void _onRoutePopped() {
+    if (_finishing) return;
+    _otaInProgressCtl?.state = false;
+    // Capture synchronously: after the route pops this State may be disposed.
+    final ble = ref.read(bleNotifierProvider.notifier);
+    unawaited(_reconnectBle(ble));
   }
 
   /// A freshly flashed Watch reboots before its normal service is advertised,
   /// so retry instead of surfacing a transient connect failure.
   Future<bool> _reconnect() async {
-    final notifier = ref.read(bleNotifierProvider.notifier);
+    if (!mounted) return false;
+    return _reconnectBle(
+      ref.read(bleNotifierProvider.notifier),
+      checkMounted: true,
+    );
+  }
+
+  Future<bool> _reconnectBle(
+    BleNotifier notifier, {
+    bool checkMounted = false,
+  }) async {
     for (var attempt = 0; attempt < 6; attempt++) {
-      if (!mounted) return false;
+      if (checkMounted && !mounted) return false;
       if (attempt > 0) {
         await Future<void>.delayed(const Duration(seconds: 2));
-        if (!mounted) return false;
+        if (checkMounted && !mounted) return false;
       }
       try {
         final connected = await notifier.connect(
@@ -163,15 +182,15 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
 
   @override
   void dispose() {
-    final otaInProgress = ref.read(otaInProgressProvider.notifier);
-    Future.microtask(() => otaInProgress.state = false);
+    _otaInProgressCtl?.state = false;
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final Widget page;
     if (_error != null) {
-      return Scaffold(
+      page = Scaffold(
         appBar: AppBar(title: const Text('RTL8773G OTA')),
         body: Padding(
           padding: const EdgeInsets.all(24),
@@ -183,10 +202,8 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
           ),
         ),
       );
-    }
-
-    if (!_handoffReady) {
-      return const Scaffold(
+    } else if (!_handoffReady) {
+      page = const Scaffold(
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -198,11 +215,8 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
           ),
         ),
       );
-    }
-
-    return PopScope(
-      canPop: !_finishing,
-      child: Stack(
+    } else {
+      page = Stack(
         children: [
           RealtekOtaPage(
             device: ScanDevice(
@@ -217,7 +231,7 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
                     ? watchRtl87x3gBundledUserDataFirmwareName
                     : watchRtl87x3gBundledFirmwareName)
                 : null,
-            fixedFirmware: widget.resourceOta || !kDebugMode,
+            fixedFirmware: !kDebugMode,
             autoVerify: !widget.resourceOta,
             onFinished: _handleFinished,
           ),
@@ -243,7 +257,15 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
               ),
             ),
         ],
-      ),
+      );
+    }
+
+    return PopScope(
+      canPop: !_finishing,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _onRoutePopped();
+      },
+      child: page,
     );
   }
 }

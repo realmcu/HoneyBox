@@ -731,8 +731,25 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
     if (restart && path != null) await _prepare();
   }
 
+  bool get _firmwareSelectionLocked =>
+      _running ||
+      _verifying ||
+      _loadingRecovery ||
+      _recoveryLocked ||
+      _pendingVerification;
+
+  Future<void> _useBundledFirmware() async {
+    final path = widget.initialFirmwarePath;
+    if (path == null || _firmwareSelectionLocked) return;
+    await _applyFirmwareSelection(
+      path: path,
+      name: widget.initialFirmwareName ?? path.split(Platform.pathSeparator).last,
+      okStatus: '已加载内置固件',
+    );
+  }
+
   Future<void> _choose() async {
-    if (_recoveryLocked || _pendingVerification || _loadingRecovery) {
+    if (_firmwareSelectionLocked) {
       return;
     }
     try {
@@ -742,7 +759,7 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
       await _applyFirmwareSelection(
         path: file.path,
         name: file.name,
-        okStatus: '已选择固件',
+        okStatus: '已选择本地固件',
       );
     } catch (error) {
       if (mounted) setState(() => _status = '选择文件失败：$error');
@@ -1126,16 +1143,17 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
                         '上次升级记录：${_lastRecord!.outcome?.name} ${_lastRecord!.updatedAt}'),
                   const SizedBox(height: 12),
                   Text(_name ?? '尚未选择固件'),
-                  if (!widget.fixedFirmware)
+                  if (!widget.fixedFirmware) ...[
+                    if (widget.initialFirmwarePath != null)
+                      OutlinedButton(
+                        onPressed:
+                            _firmwareSelectionLocked ? null : _useBundledFirmware,
+                        child: const Text('使用内置固件'),
+                      ),
                     OutlinedButton(
-                        onPressed: _running ||
-                                _verifying ||
-                                _loadingRecovery ||
-                                _recoveryLocked ||
-                                _pendingVerification
-                            ? null
-                            : _choose,
-                        child: const Text('选择固件')),
+                        onPressed: _firmwareSelectionLocked ? null : _choose,
+                        child: const Text('选择本地固件')),
+                  ],
                   FilledButton(
                       onPressed: !_running &&
                               !_preparing &&
