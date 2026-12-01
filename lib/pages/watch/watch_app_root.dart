@@ -56,7 +56,7 @@ class _WatchAppRootState extends ConsumerState<WatchAppRoot> {
                 deviceId: connected.deviceId,
               )
         : otaInProgress
-            ? const SizedBox.shrink()
+            ? const Scaffold(body: Center(child: CircularProgressIndicator()))
             : ScanPage(
                 defaultDeviceFilter: 'Watch',
                 appTitle: 'Watch',

@@ -205,7 +205,6 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
             initialFirmwareName: widget.resourceOta
                 ? watchRtl87x3gBundledUserDataFirmwareName
                 : watchRtl87x3gBundledFirmwareName,
-            fixedFirmware: !widget.resourceOta,
             autoVerify: !widget.resourceOta,
             onFinished: _handleFinished,
           ),

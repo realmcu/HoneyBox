@@ -138,6 +138,10 @@ void main() {
         (opened?.arguments as Map<String, String>)['deviceId'], 'test-device');
     expect(container.read(otaInProgressProvider), isTrue);
     expect(find.text('watch-ota-target'), findsOneWidget);
+
+    Navigator.of(tester.element(find.text('watch-ota-target'))).pop();
+    await tester.pumpAndSettle();
+    expect(container.read(otaInProgressProvider), isFalse);
   });
 
   testWidgets('opens UI resource OTA without using the bundled App image',

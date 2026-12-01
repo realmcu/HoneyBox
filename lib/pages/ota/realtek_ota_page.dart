@@ -97,7 +97,6 @@ class RealtekOtaPage extends ConsumerStatefulWidget {
   final OtaTarget target;
   final String? initialFirmwarePath;
   final String? initialFirmwareName;
-  final bool fixedFirmware;
 
   /// Runs the version postcheck automatically once the SDK finishes, so the
   /// caller receives `verified` instead of `pendingVerification`.
@@ -114,7 +113,6 @@ class RealtekOtaPage extends ConsumerStatefulWidget {
     this.target = OtaTarget.rtl8762d,
     this.initialFirmwarePath,
     this.initialFirmwareName,
-    this.fixedFirmware = false,
     this.autoVerify = false,
     this.onFinished,
   });
@@ -247,7 +245,15 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
     } finally {
       if (mounted) {
         setState(() => _loadingRecovery = false);
-        if (!_recoveryLocked && _platform.supported) unawaited(_prepare());
+        if (_platform.supported) {
+          if (_recoveryLocked && _pendingVerification) {
+            // Reconnect and resolve the interrupted run automatically. This
+            // keeps OTA entry from landing on a disconnected recovery screen.
+            unawaited(_verify());
+          } else if (!_recoveryLocked) {
+            unawaited(_prepare());
+          }
+        }
       }
     }
   }
@@ -519,8 +525,8 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
           if (done) _running = false;
           if (event['ready'] == true) {
             _ready = _advanceToAwaitingConfirmation(session);
-            if (_ready && widget.fixedFirmware) {
-              _status = '设备已连接，内置固件已就绪';
+            if (_ready && _name != null) {
+              _status = '设备已连接，$_name已就绪';
             }
           }
           if (done) _ready = false;
@@ -950,6 +956,7 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
     if (_running || _preparing || _verifying || !_pendingVerification) return;
     setState(() => _verifying = true);
     var acquired = false;
+    var prepareAfterVerification = false;
     try {
       PostcheckResult result;
       final currentMask = OtaSessionRecord(
@@ -1052,13 +1059,17 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
             PostcheckStatus.mismatch => '核验失败：${result.reason}',
             PostcheckStatus.unavailable => '结果待核验：${result.reason}',
           };
+          prepareAfterVerification = result.status == PostcheckStatus.verified;
         });
       }
     } catch (_) {
       if (mounted) setState(() => _status = '结果待核验：核验失败，请重新连接设备并在设备信息中手动确认版本。');
     } finally {
       if (acquired) _ownership.release(OtaOwner.ota);
-      if (mounted) setState(() => _verifying = false);
+      if (mounted) {
+        setState(() => _verifying = false);
+        if (prepareAfterVerification) unawaited(_prepare());
+      }
     }
   }
 
@@ -1113,16 +1124,15 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
                         '上次升级记录：${_lastRecord!.outcome?.name} ${_lastRecord!.updatedAt}'),
                   const SizedBox(height: 12),
                   Text(_name ?? '尚未选择固件'),
-                  if (!widget.fixedFirmware)
-                    OutlinedButton(
-                        onPressed: _running ||
-                                _verifying ||
-                                _loadingRecovery ||
-                                _recoveryLocked ||
-                                _pendingVerification
-                            ? null
-                            : _choose,
-                        child: const Text('选择固件')),
+                  OutlinedButton(
+                      onPressed: _running ||
+                              _verifying ||
+                              _loadingRecovery ||
+                              _recoveryLocked ||
+                              _pendingVerification
+                          ? null
+                          : _choose,
+                      child: const Text('选择固件')),
                   FilledButton(
                       onPressed: !_running &&
                               !_preparing &&

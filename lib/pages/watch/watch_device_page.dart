@@ -111,11 +111,13 @@ class _WatchDevicePageState extends ConsumerState<WatchDevicePage>
   }
 
   void _open(String route) {
-    if (route == '/watch-rtl87x3g-ota' ||
-        route == '/watch-rtl87x3g-resource-ota') {
-      ref.read(otaInProgressProvider.notifier).state = true;
+    final isOtaRoute = route == '/watch-rtl87x3g-ota' ||
+        route == '/watch-rtl87x3g-resource-ota';
+    final otaInProgress = ref.read(otaInProgressProvider.notifier);
+    if (isOtaRoute) {
+      otaInProgress.state = true;
     }
-    Navigator.pushNamed(
+    final routeDone = Navigator.pushNamed(
       context,
       route,
       arguments: {
@@ -123,6 +125,13 @@ class _WatchDevicePageState extends ConsumerState<WatchDevicePage>
         'deviceId': widget.deviceId,
       },
     );
+    if (isOtaRoute) {
+      // The OTA page disconnects the normal link, which rebuilds WatchAppRoot
+      // and disposes this page before the route future completes. Capture the
+      // notifier first and always clear the suppression flag when the route is
+      // popped; otherwise the Watch root remains a blank SizedBox.
+      routeDone.whenComplete(() => otaInProgress.state = false);
+    }
   }
 
   static List<_ActionItem> _actions(WatchStrings w) => [
