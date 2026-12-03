@@ -13,6 +13,10 @@ class AppTheme {
   static const Color onSecondary = Colors.white;
   static const Color secondaryContainer = Color(0xFFCEEAD6);
   static const Color error = Color(0xFFEA4335);
+  // "Written, needs a manual check" — between success and error, used by the
+  // Watch OTA result banner for a pending version/visual verification.
+  static const Color warningContainer = Color(0xFFFFF1DB);
+  static const Color onWarningContainer = Color(0xFF6B3F00);
   static const Color surface = Colors.white;
   static const Color surfaceContainerHighest = Color(0xFFF0F0F3);
   static const Color background = Color(0xFFF5F5F7);

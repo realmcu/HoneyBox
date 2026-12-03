@@ -21,8 +21,9 @@ const watchRtl87x3gBundledUserDataFirmwareAsset =
 const watchRtl87x3gBundledFirmwareName = 'Watch 内置固件';
 const watchRtl87x3gBundledUserDataFirmwareName = 'Watch 内置 UI 资源';
 
-/// Lowers the bundled OTA image into a file the OTA transport can read. The App
-/// image is MP-wrapped; the UI resource build is a bare USER_DATA1 IMGHDR image.
+/// Lowers the bundled OTA image into a file the OTA transport can read. Both
+/// images are Realtek MP packages (MP header + IMG header + romfs); the
+/// transport strips the 512-byte MP header and sends only the IMG image.
 Future<String> stageWatchRtl87x3gBundledFirmware({
   Directory? directory,
   bool userData = false,
@@ -120,6 +121,7 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
       outcome: outcome,
       detail: message,
       reconnected: reconnected,
+      resourceOta: widget.resourceOta,
     );
     ref.read(otaInProgressProvider.notifier).state = false;
     Navigator.of(context).pop(outcome);

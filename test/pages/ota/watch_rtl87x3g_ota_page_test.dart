@@ -31,7 +31,7 @@ void main() {
     expect(package.image.imageId, rtl87x3gMcuAppImageId);
   });
 
-  test('bundled Watch UI resource is the USER_DATA1 ROMFS image', () async {
+  test('bundled Watch UI resource is the USER_DATA1 MP package', () async {
     final directory =
         await Directory.systemTemp.createTemp('watch-ota-user-data-');
     addTearDown(() => directory.delete(recursive: true));
@@ -41,9 +41,13 @@ void main() {
       userData: true,
     );
     final bytes = await File(path).readAsBytes();
-    final image = Rtl87x3gFirmwareImage.parseOtaFile(bytes);
+    // The bundled file carries MP header + IMG header + romfs; the transport
+    // sends only the IMG image that the package exposes.
+    final package = Rtl87x3gOtaPackage.parse(bytes);
+    final image = package.image;
 
-    expect(String.fromCharCodes(bytes.sublist(0, 6)), 'IMGHDR');
+    expect(bytes.sublist(0, 2), [0x01, 0x00]);
+    expect(package.mpImageId, rtl87x3gUserData1ImageId);
     expect(image.imageSize, greaterThan(6000000));
     expect(image.icType, rtl87x3gIcType);
     expect(image.imageId, rtl87x3gUserData1ImageId);
@@ -77,6 +81,38 @@ void main() {
             reconnected: true),
         '固件已写入，版本待核验：无法连接设备',
       );
+    });
+
+    test('treats a written UI resource as a warning, not a failure', () {
+      const result = WatchOtaResult(
+        outcome: OtaOutcome.pendingVerification,
+        detail: 'UI 资源已写入，设备正在重启',
+        reconnected: true,
+        resourceOta: true,
+      );
+      expect(result.severity, WatchOtaSeverity.warning);
+      expect(result.message, 'UI 资源已写入，重启后请核对界面');
+    });
+
+    test('keeps the app firmware wording for a pending version check', () {
+      const result = WatchOtaResult(
+        outcome: OtaOutcome.pendingVerification,
+        detail: 'SDK 报告升级完成，设备版本待核验',
+        reconnected: true,
+      );
+      expect(result.severity, WatchOtaSeverity.warning);
+      expect(result.message, startsWith('固件已写入，版本待核验：'));
+    });
+
+    test('only real failures use the failure severity', () {
+      const result = WatchOtaResult(
+        outcome: OtaOutcome.failed,
+        detail: '阶段超时',
+        reconnected: true,
+        resourceOta: true,
+      );
+      expect(result.severity, WatchOtaSeverity.failure);
+      expect(result.message, 'Watch UI 资源升级失败：阶段超时');
     });
   });
 }

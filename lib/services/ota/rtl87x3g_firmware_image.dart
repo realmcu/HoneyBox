@@ -150,8 +150,9 @@ final class Rtl87x3gFirmwareImage {
 
   /// Parse either a bare `IMGHDR` DFU image or a Realtek MP-wrapped package.
   ///
-  /// MCUAPP continues to use the MP package, while the UI resource build emits
-  /// a bare USER_DATA1 image.
+  /// The bundled images use the MP package; the OTA transport writes only the
+  /// IMG header + romfs payload contained in it. Bare images are still accepted
+  /// for files picked by the user.
   static Rtl87x3gFirmwareImage parseOtaFile(Uint8List source) {
     final isBareImage = source.length >= 6 &&
         String.fromCharCodes(source.sublist(0, 6)) == 'IMGHDR';

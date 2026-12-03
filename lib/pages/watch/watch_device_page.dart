@@ -344,10 +344,28 @@ class _WatchOtaResultBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final background =
-        result.success ? cs.secondaryContainer : cs.errorContainer;
-    final foreground =
-        result.success ? cs.onSecondaryContainer : cs.onErrorContainer;
+    final (background, foreground, icon) = switch (result.severity) {
+      WatchOtaSeverity.success => (
+          cs.secondaryContainer,
+          cs.onSecondaryContainer,
+          Icons.check_circle,
+        ),
+      WatchOtaSeverity.warning => (
+          AppTheme.warningContainer,
+          AppTheme.onWarningContainer,
+          Icons.warning_amber,
+        ),
+      WatchOtaSeverity.failure => (
+          cs.errorContainer,
+          cs.onErrorContainer,
+          Icons.error_outline,
+        ),
+      WatchOtaSeverity.neutral => (
+          cs.surfaceContainerHighest,
+          cs.onSurfaceVariant,
+          Icons.info_outline,
+        ),
+    };
     return Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.fromLTRB(12, 6, 0, 6),
@@ -358,7 +376,7 @@ class _WatchOtaResultBanner extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            result.success ? Icons.check_circle : Icons.error_outline,
+            icon,
             color: foreground,
             size: 20,
           ),
