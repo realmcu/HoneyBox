@@ -7,56 +7,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../providers/ble_provider.dart';
-import '../../../services/watch_factory_protocol.dart';
 import '../../../services/watch_god_mode_protocol.dart';
-import '../../../services/watch_model_protocol.dart';
 import '../../../theme/app_theme.dart';
 
-/// Gate for the privileged console. Deliberately trivial: it keeps casual
-/// taps away during demos, not a security boundary.
+/// Gate for the privileged page. Deliberately trivial: it keeps casual taps
+/// away during demos, not a security boundary.
 const watchGodModePassword = '123';
 
-/// Parses a typed hex frame such as `02 00 30 00 01 01` or `0x02003000 0101`.
-/// Returns null when a character is not hex or the byte count is odd.
-Uint8List? parseHexFrame(String input) {
-  final cleaned = input
-      .replaceAll(RegExp(r'0[xX]'), '')
-      .replaceAll(RegExp(r'[\s,;:_-]'), '');
-  if (cleaned.isEmpty ||
-      cleaned.length.isOdd ||
-      !RegExp(r'^[0-9a-fA-F]+$').hasMatch(cleaned)) {
-    return null;
-  }
-  final bytes = Uint8List(cleaned.length ~/ 2);
-  for (var i = 0; i < bytes.length; i++) {
-    bytes[i] = int.parse(cleaned.substring(i * 2, i * 2 + 2), radix: 16);
-  }
-  return bytes;
-}
-
-String formatFrame(Uint8List frame) => frame
-    .map((byte) => byte.toRadixString(16).padLeft(2, '0').toUpperCase())
-    .join(' ');
-
-class _GodLogEntry {
-  const _GodLogEntry(this.at, {required this.outbound, required this.frame});
-
-  final DateTime at;
-  final bool outbound;
-  final Uint8List frame;
-}
-
-class _QuickCommand {
-  const _QuickCommand(this.label, this.icon, this.frame);
-
-  final String label;
-  final IconData icon;
-  final Uint8List frame;
-}
-
-/// Privileged watch console: sends arbitrary HoneyProtocol L2 frames on the
-/// live command channel and mirrors every notification, without waiting for a
-/// successful bind. Intended for testers digging into protocol behaviour.
+/// Privileged command surface, laid out like the factory-test page. Each tile
+/// is one privileged operation; only SYSTEM_CONFIG_UPDATE exists today.
 class WatchGodModePage extends ConsumerStatefulWidget {
   const WatchGodModePage({
     super.key,
@@ -72,18 +31,15 @@ class WatchGodModePage extends ConsumerStatefulWidget {
 }
 
 class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
-  static const _maxEntries = 200;
-
-  final _frameCtrl = TextEditingController();
-  final List<_GodLogEntry> _entries = [];
   StreamSubscription<Uint8List>? _frames;
   Completer<WatchGodModeReady>? _readyWaiter;
   Completer<int>? _resultWaiter;
+
   bool _updating = false;
-  String? _configName;
-  String? _configStatus;
-  int _configTotal = 0;
-  int _configSent = 0;
+  String? _fileName;
+  String _status = '选择文件下发';
+  int _total = 0;
+  int _sent = 0;
 
   @override
   void initState() {
@@ -95,45 +51,10 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
   @override
   void dispose() {
     _frames?.cancel();
-    _frameCtrl.dispose();
     super.dispose();
   }
 
-  List<_QuickCommand> get _quickCommands => [
-        _QuickCommand(
-          '设备信息',
-          Icons.info_outline,
-          WatchModelProtocol.buildGetRequest(),
-        ),
-        _QuickCommand(
-          '电池电压',
-          Icons.battery_std_outlined,
-          WatchFactoryProtocol.buildRead(0x03),
-        ),
-        _QuickCommand(
-          'Patch 版本',
-          Icons.memory_outlined,
-          WatchFactoryProtocol.buildRead(0x20),
-        ),
-        _QuickCommand(
-          'SN',
-          Icons.numbers_outlined,
-          WatchFactoryProtocol.buildRead(0x2D),
-        ),
-        _QuickCommand(
-          'PID',
-          Icons.qr_code_2_outlined,
-          WatchFactoryProtocol.buildRead(0x4C),
-        ),
-        _QuickCommand(
-          'DebugShow',
-          Icons.terminal_outlined,
-          WatchFactoryProtocol.buildRead(0x5A),
-        ),
-      ];
-
   void _onFrame(Uint8List frame) {
-    if (!mounted) return;
     final ready = WatchGodModeProtocol.parseReady(frame);
     if (ready != null && _readyWaiter?.isCompleted == false) {
       _readyWaiter!.complete(ready);
@@ -142,48 +63,10 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
     if (result != null && _resultWaiter?.isCompleted == false) {
       _resultWaiter!.complete(result);
     }
-    setState(() {
-      _entries.insert(
-        0,
-        _GodLogEntry(
-          DateTime.now(),
-          outbound: false,
-          frame: Uint8List.fromList(frame),
-        ),
-      );
-      if (_entries.length > _maxEntries) {
-        _entries.removeRange(_maxEntries, _entries.length);
-      }
-    });
-  }
-
-  void _send([Uint8List? prepared]) {
-    final frame = prepared ?? parseHexFrame(_frameCtrl.text);
-    if (frame == null) {
-      _notify('请输入完整的十六进制帧，例如 02 00 30 00 01 01');
-      return;
-    }
-    final accepted = ref.read(bleManagerProvider).sendCommand(frame);
-    if (accepted == null) {
-      _notify('命令通道不可用，请确认设备已连接');
-      return;
-    }
-    setState(() {
-      _entries.insert(
-        0,
-        _GodLogEntry(
-          DateTime.now(),
-          outbound: true,
-          frame: Uint8List.fromList(frame),
-        ),
-      );
-      if (_entries.length > _maxEntries) {
-        _entries.removeRange(_maxEntries, _entries.length);
-      }
-    });
   }
 
   void _notify(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -204,7 +87,7 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
         _ => '未知结果 $status',
       };
 
-  Future<void> _startSystemConfigUpdate() async {
+  Future<void> _updateSystemConfig() async {
     if (_updating) return;
     final ble = ref.read(bleManagerProvider);
     if (!ble.commandAvailable) {
@@ -236,10 +119,10 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
     final result = Completer<int>();
     setState(() {
       _updating = true;
-      _configName = file.name;
-      _configStatus = '正在请求设备…';
-      _configTotal = bytes.length;
-      _configSent = 0;
+      _fileName = file.name;
+      _status = '正在请求设备…';
+      _total = bytes.length;
+      _sent = 0;
       _readyWaiter = ready;
       _resultWaiter = result;
     });
@@ -271,8 +154,8 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
         offset = end;
         seq++;
         setState(() {
-          _configSent = offset;
-          _configStatus = '正在发送…';
+          _sent = offset;
+          _status = '正在发送…';
         });
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
@@ -283,14 +166,14 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
           null) {
         throw StateError('命令通道中断');
       }
-      setState(() => _configStatus = '正在校验…');
+      setState(() => _status = '正在校验…');
 
       final status = await result.future.timeout(const Duration(seconds: 15));
-      setState(() => _configStatus = _resultText(status));
+      setState(() => _status = _resultText(status));
       _notify('系统配置更新：${_resultText(status)}');
     } catch (error) {
       if (mounted) {
-        setState(() => _configStatus = '更新失败：$error');
+        setState(() => _status = '更新失败：$error');
       }
     } finally {
       if (mounted) {
@@ -307,204 +190,139 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final connected = ref.watch(connectedDeviceProvider);
-    final commandReady = ref.read(bleManagerProvider).commandAvailable;
+    final ready = ref.watch(bleManagerProvider).commandAvailable;
 
     return Scaffold(
       appBar: AppBar(title: const Text('上帝权限')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
               children: [
-                Icon(Icons.security, color: cs.primary, size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
                     children: [
-                      Text(widget.deviceName, style: tt.titleSmall),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${widget.deviceId} · MTU ${connected?.mtu ?? '—'} · '
-                        '${commandReady ? '命令通道就绪' : '命令通道不可用'}',
-                        style: tt.bodySmall?.copyWith(color: cs.outline),
+                      Icon(Icons.security, color: cs.primary, size: 22),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(widget.deviceName, style: tt.titleSmall),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${widget.deviceId} · '
+                              '${ready ? '命令通道就绪' : '命令通道不可用'}',
+                              style: tt.bodySmall?.copyWith(color: cs.outline),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(height: 14),
+                GridView.count(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 1.45,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    _CommandTile(
+                      icon: Icons.settings_suggest_outlined,
+                      title: '更新系统配置',
+                      status:
+                          _fileName == null ? _status : '$_status\n$_fileName',
+                      enabled: ready && !_updating,
+                      onTap: _updateSystemConfig,
+                    ),
+                  ],
+                ),
+                if (_updating) ...[
+                  const SizedBox(height: 14),
+                  LinearProgressIndicator(
+                    value: _total == 0 ? null : _sent / _total,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '已发送 $_sent / $_total',
+                    style: tt.bodySmall?.copyWith(color: cs.outline),
+                  ),
+                ],
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          Text(
-            '直接收发 L2 帧，写入类指令会立即改变手表状态。',
-            style: tt.bodySmall?.copyWith(color: AppTheme.onWarningContainer),
-          ),
-          const SizedBox(height: 16),
-          Container(
-            decoration: BoxDecoration(
-              border: Border.all(color: cs.outline),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: ListTile(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-              leading: Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: cs.primaryContainer,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(
-                  Icons.settings_suggest_outlined,
-                  color: cs.primary,
-                  size: 20,
-                ),
-              ),
-              title: const Text('更新系统配置'),
-              subtitle: Text(_configName ?? '选择一个 SYSTEM_Config 文件下发'),
-              trailing: Icon(Icons.chevron_right, color: cs.outline),
-              onTap: _updating ? null : _startSystemConfigUpdate,
-            ),
-          ),
-          if (_configTotal > 0) ...[
-            const SizedBox(height: 8),
-            if (_updating)
-              LinearProgressIndicator(
-                value: _configSent / _configTotal,
-              )
-            else
-              const SizedBox.shrink(),
-            const SizedBox(height: 4),
-            Text(
-              '${_configStatus ?? ''} · $_configSent / $_configTotal',
-              style: tt.bodySmall?.copyWith(color: cs.outline),
-            ),
-          ],
-          const SizedBox(height: 20),
-          Text('快捷指令', style: tt.titleSmall),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: _quickCommands
-                .map((command) => ActionChip(
-                      avatar: Icon(command.icon, size: 18),
-                      label: Text(command.label),
-                      onPressed: () => _send(command.frame),
-                    ))
-                .toList(),
-          ),
-          const SizedBox(height: 20),
-          Text('原始帧', style: tt.titleSmall),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _frameCtrl,
-                  maxLines: 2,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 13,
-                  ),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    filled: true,
-                    fillColor: cs.surfaceContainerHighest,
-                    hintText: '02 00 30 00 01 01',
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                height: 48,
-                child: FilledButton.icon(
-                  onPressed: _send,
-                  icon: const Icon(Icons.send, size: 18),
-                  label: const Text('发送'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Text('收发记录', style: tt.titleSmall),
-              const Spacer(),
-              IconButton(
-                onPressed:
-                    _entries.isEmpty ? null : () => setState(_entries.clear),
-                icon: const Icon(Icons.delete_sweep_outlined, size: 20),
-                tooltip: '清空',
-              ),
-            ],
-          ),
-          if (_entries.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                '暂无收发记录',
-                style: tt.bodySmall?.copyWith(color: cs.outline),
-              ),
-            )
-          else
-            ..._entries.map((entry) => _buildEntry(cs, tt, entry)),
-        ],
+        ),
       ),
     );
   }
+}
 
-  Widget _buildEntry(ColorScheme cs, TextTheme tt, _GodLogEntry entry) {
-    final at = entry.at;
-    final stamp = '${at.hour.toString().padLeft(2, '0')}:'
-        '${at.minute.toString().padLeft(2, '0')}:'
-        '${at.second.toString().padLeft(2, '0')}';
-    final color = entry.outbound ? cs.secondary : cs.primary;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            entry.outbound ? Icons.arrow_upward : Icons.arrow_downward,
-            size: 15,
-            color: color,
+class _CommandTile extends StatelessWidget {
+  const _CommandTile({
+    required this.icon,
+    required this.title,
+    required this.status,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String status;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: const BorderSide(color: AppTheme.outline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 22, color: cs.primary),
+              const Spacer(),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context)
+                    .textTheme
+                    .titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                status,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: cs.outline),
+              ),
+            ],
           ),
-          const SizedBox(width: 6),
-          Text(
-            stamp,
-            style: tt.labelSmall?.copyWith(
-              color: cs.outline,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: SelectableText(
-              formatFrame(entry.frame),
-              style: tt.bodySmall?.copyWith(fontFamily: 'monospace'),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

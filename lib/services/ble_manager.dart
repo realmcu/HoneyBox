@@ -332,7 +332,9 @@ class BleManager {
     // (verbose) level, flooding logcat during continuous scanning — most
     // noticeably when the scanner resumes right after a disconnect. Silence the
     // plugin's own logger; the app-level debugPrint diagnostics below are kept.
-    FlutterBluePlus.setLogLevel(LogLevel.none);
+    if (Platform.isAndroid || Platform.isIOS) {
+      FlutterBluePlus.setLogLevel(LogLevel.none);
+    }
   }
 
   /// Release all resources. No methods should be called after this.
