@@ -10,6 +10,7 @@ import '../../providers/watch_ota_result_provider.dart';
 import '../../theme/app_theme.dart';
 import '../shared/app_drawer.dart';
 import '../device/widgets/action_card.dart';
+import 'pages/watch_god_mode_page.dart';
 
 /// Watch 应用连接设备后的主页 —— 结构对齐 eBadge 的 [DevicePage]：
 /// 顶部已连接状态条 + Watch 状态摘要卡 + 功能入口。
@@ -110,7 +111,11 @@ class _WatchDevicePageState extends ConsumerState<WatchDevicePage>
     );
   }
 
-  void _open(String route) {
+  Future<void> _open(String route) async {
+    if (route == '/watch-god-mode' && !await _requestGodModePassword()) {
+      return;
+    }
+    if (!mounted) return;
     final isOtaRoute = route == '/watch-rtl87x3g-ota' ||
         route == '/watch-rtl87x3g-resource-ota';
     final otaInProgress = ref.read(otaInProgressProvider.notifier);
@@ -134,6 +139,21 @@ class _WatchDevicePageState extends ConsumerState<WatchDevicePage>
     }
   }
 
+  Future<bool> _requestGodModePassword() async {
+    final entered = await showDialog<String>(
+      context: context,
+      builder: (_) => const _GodModePasswordDialog(),
+    );
+    if (entered == null) return false;
+    if (entered == watchGodModePassword) return true;
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('密码错误')));
+    }
+    return false;
+  }
+
   static List<_ActionItem> _actions(WatchStrings w) => [
         _ActionItem(
             icon: Icons.palette_outlined,
@@ -155,6 +175,11 @@ class _WatchDevicePageState extends ConsumerState<WatchDevicePage>
             icon: Icons.dashboard_customize_outlined,
             title: w.cardResourceOta,
             route: '/watch-rtl87x3g-resource-ota'),
+        _ActionItem(
+            icon: Icons.admin_panel_settings_outlined,
+            title: w.cardGodMode,
+            route: '/watch-god-mode',
+            alwaysAvailable: true),
       ];
 
   static _ActionItem _factoryAction(WatchStrings w) => _ActionItem(
@@ -302,9 +327,11 @@ class _WatchDevicePageState extends ConsumerState<WatchDevicePage>
                           .map((a) => ActionCard(
                                 icon: a.icon,
                                 title: a.title,
-                                enabled: bound,
+                                enabled: bound || a.alwaysAvailable,
                                 disabledMessage: watch.needBind,
-                                onTap: bound ? () => _open(a.route) : null,
+                                onTap: bound || a.alwaysAvailable
+                                    ? () => _open(a.route)
+                                    : null,
                               ))
                           .toList(),
                     ),
@@ -589,6 +616,53 @@ class _ActionItem {
   final IconData icon;
   final String title;
   final String route;
-  const _ActionItem(
-      {required this.icon, required this.title, required this.route});
+  final bool alwaysAvailable;
+  const _ActionItem({
+    required this.icon,
+    required this.title,
+    required this.route,
+    this.alwaysAvailable = false,
+  });
+}
+
+class _GodModePasswordDialog extends StatefulWidget {
+  const _GodModePasswordDialog();
+
+  @override
+  State<_GodModePasswordDialog> createState() => _GodModePasswordDialogState();
+}
+
+class _GodModePasswordDialogState extends State<_GodModePasswordDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.of(context).pop(_controller.text.trim());
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    return AlertDialog(
+      title: const Text('上帝权限'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        obscureText: true,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(labelText: '密码'),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(strings.cancel),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('进入')),
+      ],
+    );
+  }
 }

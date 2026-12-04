@@ -70,6 +70,8 @@ void main() {
     expect(find.text('WiFi 配网'), findsNothing);
     expect(find.text('绑定中...'), findsOneWidget);
     expect(sent.where((frame) => frame.first == 0x03), hasLength(1));
+    // Privileged entry stays available before the device is bound.
+    expect(find.text('上帝权限'), findsOneWidget);
   });
 
   testWidgets('shows binding progress and then the success state',
@@ -98,7 +100,17 @@ void main() {
 
     var cards = tester.widgetList<ActionCard>(find.byType(ActionCard)).toList();
     expect(cards, isNotEmpty);
-    expect(cards.every((card) => !card.enabled && card.onTap == null), isTrue);
+    // God mode is the deliberate exception: privileged access does not wait
+    // for a successful bind.
+    final godMode = cards.singleWhere((card) => card.title == '上帝权限');
+    expect(godMode.enabled, isTrue);
+    expect(godMode.onTap, isNotNull);
+    expect(
+      cards
+          .where((card) => card.title != '上帝权限')
+          .every((card) => !card.enabled && card.onTap == null),
+      isTrue,
+    );
 
     notifications.add(
       Uint8List.fromList([0x03, 0x00, 0x02, 0x00, 0x01, 0x00]),
@@ -107,6 +119,37 @@ void main() {
 
     cards = tester.widgetList<ActionCard>(find.byType(ActionCard)).toList();
     expect(cards.every((card) => card.enabled && card.onTap != null), isTrue);
+  });
+
+  testWidgets('gates god mode behind the password', (tester) async {
+    final opened = <String?>[];
+    await tester.pumpWidget(buildPage(onGenerateRoute: (settings) {
+      opened.add(settings.name);
+      return MaterialPageRoute<void>(
+        settings: settings,
+        builder: (_) => const Scaffold(body: Text('god-mode-target')),
+      );
+    }));
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('上帝权限'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('上帝权限'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).last, '000');
+    await tester.tap(find.text('进入'));
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    expect(find.text('密码错误'), findsOneWidget);
+
+    await tester.tap(find.text('上帝权限'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '123');
+    await tester.tap(find.text('进入'));
+    await tester.pumpAndSettle();
+    expect(opened, contains('/watch-god-mode'));
   });
 
   testWidgets('opens the Watch-specific OTA route from the connected page',

@@ -47,6 +47,7 @@ class BleCmd {
   static const int watchModel =
       0x12; // command: canonical device-state snapshot
   static const int watchRecord = 0x14; // command: microphone recording upload
+  static const int watchGodMode = 0x15; // command: privileged config update
 
   /// 该 CMD 跑在哪条 GATT 特征上。除 [stream] 外全部走命令通道。
   /// 注意 [naviProj] 的控制消息走 command 通道、数据帧走独立的 stream 通道。
@@ -63,6 +64,15 @@ abstract class BleCmdWatchRecordKey {
   static const int stop = 0x03; // Dev -> App
   static const int cancelRequest = 0x04; // App -> Dev
   static const int recordRequest = 0x05; // App -> Dev, optional
+}
+
+/// God mode (CMD 0x15) sub-command keys.
+abstract class BleCmdWatchGodModeKey {
+  static const int systemConfigUpdateRequest = 0x01; // App -> Dev
+  static const int systemConfigUpdateReady = 0x02; // Dev -> App
+  static const int systemConfigUpdateData = 0x03; // App -> Dev
+  static const int systemConfigUpdateEnd = 0x04; // App -> Dev
+  static const int systemConfigUpdateResult = 0x05; // Dev -> App
 }
 
 /// Watch time sync (CMD 0x02) sub-command keys.

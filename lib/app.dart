@@ -20,6 +20,7 @@ import 'pages/watch/pages/watch_face_page.dart';
 import 'pages/watch/pages/watch_notification_page.dart';
 import 'pages/watch/pages/watch_health_page.dart';
 import 'pages/watch/pages/watch_factory_page.dart';
+import 'pages/watch/pages/watch_god_mode_page.dart';
 import 'pages/ota/watch_rtl87x3g_ota_page.dart';
 
 class HoneyBoxApp extends ConsumerStatefulWidget {
@@ -125,6 +126,12 @@ class _HoneyBoxAppState extends ConsumerState<HoneyBoxApp> {
               break;
             case '/watch-factory':
               page = WatchFactoryPage(
+                deviceName: args?['deviceName'] ?? 'Watch',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/watch-god-mode':
+              page = WatchGodModePage(
                 deviceName: args?['deviceName'] ?? 'Watch',
                 deviceId: args?['deviceId'] ?? '',
               );

@@ -18,6 +18,7 @@ abstract class WatchStrings {
   String get cardOta;
   String get cardResourceOta;
   String get cardFactory;
+  String get cardGodMode;
   String get needBind;
   String get bindDevice;
   String get binding;
@@ -111,6 +112,8 @@ class ZhWatchStrings extends WatchStrings {
   String get cardResourceOta => 'UI 资源 OTA';
   @override
   String get cardFactory => '工厂测试';
+  @override
+  String get cardGodMode => '上帝权限';
   @override
   String get needBind => '请先完成设备绑定';
   @override
@@ -274,6 +277,8 @@ class EnWatchStrings extends WatchStrings {
   String get cardResourceOta => 'UI resource OTA';
   @override
   String get cardFactory => 'Factory test';
+  @override
+  String get cardGodMode => 'God mode';
   @override
   String get needBind => 'Bind the device first';
   @override
