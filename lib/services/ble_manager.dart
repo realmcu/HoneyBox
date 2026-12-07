@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
-    show debugPrint, defaultTargetPlatform, TargetPlatform;
+    show debugPrint, defaultTargetPlatform, TargetPlatform, kDebugMode;
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'android_ble_permissions.dart';
 
@@ -726,6 +726,9 @@ class BleManager {
           writeFn: (Uint8List chunk) =>
               _enqueueWrite(connectionGeneration, writeQueue, commandTx, chunk),
         )..setMtu(mtu);
+        if (kDebugMode) {
+          engine.onLog = (String message) => debugPrint('L1: $message');
+        }
         l1 = engine;
         // Route any inbound command-channel L2 frame not consumed by a file
         // transfer (e.g. WiFi provisioning CMD 0x0D) to command listeners.

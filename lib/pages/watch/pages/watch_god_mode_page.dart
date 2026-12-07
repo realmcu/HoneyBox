@@ -128,8 +128,8 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
     });
 
     try {
-      if (ble.sendCommand(WatchGodModeProtocol.buildRequest(bytes.length)) ==
-          null) {
+      final request = WatchGodModeProtocol.buildRequest(bytes.length);
+      if (ble.sendCommand(request) == null) {
         throw StateError('命令通道不可用');
       }
       final accepted = await ready.future.timeout(const Duration(seconds: 5));
@@ -168,7 +168,7 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
       }
       setState(() => _status = '正在校验…');
 
-      final status = await result.future.timeout(const Duration(seconds: 15));
+      final status = await result.future.timeout(const Duration(seconds: 30));
       setState(() => _status = _resultText(status));
       _notify('系统配置更新：${_resultText(status)}');
     } catch (error) {

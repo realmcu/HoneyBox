@@ -70,6 +70,12 @@ class L1Engine {
   /// CMD 0x0D) without stealing them from the file-transfer session.
   void Function(Uint8List payload)? onL2Data;
 
+  /// Optional diagnostic logger (wired by the BLE manager in debug builds).
+  void Function(String message)? onLog;
+
+  static String _hex(List<int> data) =>
+      data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ');
+
   L1Engine({required this.writeFn});
 
   // ---------------------------------------------------------------------------
@@ -152,6 +158,7 @@ class L1Engine {
   int sendL2(Uint8List payload) {
     final seq = _seq;
     final frame = _buildL1Frame(_Ctrl.data, payload);
+    onLog?.call('TX seq=$seq len=${frame.length}: ${_hex(frame)}');
     _sliceAndWrite(frame);
     _seq = (seq + 1) & 0xFFFF;
     return seq;
@@ -181,6 +188,7 @@ class L1Engine {
   /// Feed raw notification bytes into the receive buffer and attempt to drain
   /// complete L1 frames.
   void onNotified(Uint8List data) {
+    onLog?.call('RX raw len=${data.length}: ${_hex(data)}');
     _rxBuf.addAll(data);
     _drainRx();
   }
@@ -227,6 +235,8 @@ class L1Engine {
       // it as a control byte, so 0x00 data and 0x30 ACK+error remain valid.
       final flags = frameBytes[1] & _Ctrl.flagMask;
       final frameSeq = _readU16(frameBytes, 6);
+      onLog?.call('RX frame flags=0x${flags.toRadixString(16).padLeft(2, '0')} '
+          'seq=$frameSeq payload=${_hex(frameBytes.sublist(8))}');
 
       // 8. Dispatch by flags.
       if ((flags & _Ctrl.ack) != 0) {
