@@ -87,6 +87,30 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
         _ => '未知结果 $status',
       };
 
+  /// MP-tool images carry a 512-byte MP header in front of the IMG header,
+  /// while the watch only accepts the IMG header + payload. Detect the
+  /// prefix and drop it at send time so the phone keeps one file per MAC.
+  static const int _mpHeaderBytes = 0x200;
+  static const List<int> _imgMagic = [0x49, 0x4D, 0x47, 0x48, 0x44, 0x52];
+
+  static bool _hasImgMagic(Uint8List data, int offset) {
+    if (offset + _imgMagic.length > data.length) return false;
+    for (var i = 0; i < _imgMagic.length; i++) {
+      if (data[offset + i] != _imgMagic[i]) return false;
+    }
+    return true;
+  }
+
+  /// Returns the IMG header + payload view of [data], or null when the file
+  /// is neither a plain image nor an MP-header-prefixed image.
+  static Uint8List? _stripMpHeader(Uint8List data) {
+    if (_hasImgMagic(data, 0)) return data;
+    if (_hasImgMagic(data, _mpHeaderBytes)) {
+      return Uint8List.sublistView(data, _mpHeaderBytes);
+    }
+    return null;
+  }
+
   Future<void> _updateSystemConfig() async {
     if (_updating) return;
     final ble = ref.read(bleManagerProvider);
@@ -110,6 +134,12 @@ class _WatchGodModePageState extends ConsumerState<WatchGodModePage> {
       _notify('文件为空');
       return;
     }
+    final image = _stripMpHeader(bytes);
+    if (image == null) {
+      _notify('文件不是系统配置镜像（缺少 IMGHDR）');
+      return;
+    }
+    bytes = image;
     if (bytes.length > WatchGodModeProtocol.maxImageBytes) {
       _notify('文件超过 16 KB，设备会拒绝');
       return;
