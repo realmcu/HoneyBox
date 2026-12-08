@@ -11,6 +11,18 @@ import 'package:honeybox/services/ota/rtl87x3g_firmware_image.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('matches the watch across a rotated random address', () {
+    expect(
+      sameBleAddressSuffix('02:1A:3D:A7:97:61', '02:55:13:A7:97:61'),
+      isTrue,
+    );
+    expect(
+      sameBleAddressSuffix('02:1A:3D:A7:97:61', '02:55:13:A7:97:62'),
+      isFalse,
+    );
+    expect(sameBleAddressSuffix('n/a', '02:55:13:A7:97:61'), isFalse);
+  });
+
   test('bundled Watch firmware is a Realtek MP OTA image', () async {
     final directory = await Directory.systemTemp.createTemp('watch-ota-asset-');
     addTearDown(() => directory.delete(recursive: true));

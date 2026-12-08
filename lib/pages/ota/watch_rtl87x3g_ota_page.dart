@@ -21,9 +21,21 @@ const watchRtl87x3gBundledUserDataFirmwareAsset =
 const watchRtl87x3gBundledFirmwareName = 'Watch 内置固件';
 const watchRtl87x3gBundledUserDataFirmwareName = 'Watch 内置 UI 资源';
 
-/// Lowers the bundled OTA image into a file the OTA transport can read. The App
-/// image is a Realtek MP package; the UI resource ships as a bare IMGHDDR +
-/// romfs image because the watch verifies the SHA256 stored in that header.
+/// The watch may rotate the random part of its BLE address across a reboot
+/// while the lower three octets stay tied to the device. Reconnect fallback
+/// uses that suffix to find the same watch at a new address.
+bool sameBleAddressSuffix(String a, String b) {
+  String normalize(String value) =>
+      value.replaceAll(RegExp('[^0-9a-fA-F]'), '').toLowerCase();
+  final left = normalize(a);
+  final right = normalize(b);
+  if (left.length != 12 || right.length != 12) return false;
+  return left.substring(6) == right.substring(6);
+}
+
+/// Lowers the bundled OTA image into a file the OTA transport can read. Both
+/// assets may be Realtek MP packages; the transport strips the 512-byte MP
+/// header and rewrites a stale IMG-header SHA256 before sending.
 Future<String> stageWatchRtl87x3gBundledFirmware({
   Directory? directory,
   bool userData = false,
@@ -131,25 +143,53 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
   /// so retry instead of surfacing a transient connect failure.
   Future<bool> _reconnect() async {
     final notifier = ref.read(bleNotifierProvider.notifier);
-    for (var attempt = 0; attempt < 6; attempt++) {
+    for (var attempt = 0; attempt < 8; attempt++) {
       if (!mounted) return false;
       if (attempt > 0) {
         await Future<void>.delayed(const Duration(seconds: 2));
         if (!mounted) return false;
       }
-      try {
-        final connected = await notifier.connect(
-          widget.deviceId,
-          widget.deviceName,
-          allowJw: _isJw,
-          ownerApp: _ownerApp ?? AppId.watch.name,
-        );
-        if (connected) return true;
-      } catch (_) {
-        // Retry: the device may still be rebooting into normal mode.
+      if (await _tryConnect(notifier, widget.deviceId, widget.deviceName)) {
+        return true;
+      }
+    }
+
+    // The direct address can stop matching when the watch picks a new random
+    // prefix after the reboot. Scan once and match the stable lower 3 octets.
+    if (!mounted) return false;
+    await notifier.startScan();
+    await Future<void>.delayed(const Duration(seconds: 6));
+    if (!mounted) return false;
+    notifier.stopScan();
+    final candidates = ref
+        .read(scannedDevicesProvider)
+        .where((device) =>
+            device.deviceId != widget.deviceId &&
+            sameBleAddressSuffix(device.deviceId, widget.deviceId))
+        .toList()
+      ..sort((a, b) => b.rssi.compareTo(a.rssi));
+    for (final candidate in candidates) {
+      if (!mounted) return false;
+      if (await _tryConnect(notifier, candidate.deviceId, candidate.name)) {
+        return true;
       }
     }
     return false;
+  }
+
+  Future<bool> _tryConnect(
+      BleNotifier notifier, String deviceId, String deviceName) async {
+    try {
+      return await notifier.connect(
+        deviceId,
+        deviceName,
+        allowJw: _isJw,
+        ownerApp: _ownerApp ?? AppId.watch.name,
+      );
+    } catch (_) {
+      // The device may still be rebooting into normal mode.
+      return false;
+    }
   }
 
   @override
