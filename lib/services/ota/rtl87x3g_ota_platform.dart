@@ -120,8 +120,8 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
         license: License.nonprofit,
         timeout: const Duration(seconds: 30),
       );
-      final services = await _guard(
-          _device!.discoverServices(), const Duration(seconds: 20), '发现 OTA 服务');
+      final services = await _guard(_device!.discoverServices(),
+          const Duration(seconds: 20), '发现 OTA 服务');
       _packet = _findCharacteristic(services, _dfuPacket);
       _control = _findCharacteristic(services, _dfuControl);
       _otaEnterCharacteristic = _findCharacteristic(services, _otaEnter);
@@ -130,8 +130,8 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
       }
       _mtu = await negotiatePlatformMtu(_device!.remoteId, desired: 517);
       final info = _findCharacteristic(services, _deviceInfo);
-      final rawInfo = Uint8List.fromList(await _guard(
-          info.read(), const Duration(seconds: 10), '读取设备信息'));
+      final rawInfo = Uint8List.fromList(
+          await _guard(info.read(), const Duration(seconds: 10), '读取设备信息'));
       if (rawInfo.length < 14 ||
           rawInfo[0] != rtl87x3gIcType ||
           rawInfo[10] | (rawInfo[11] << 8) != rtl87x3gControlHeaderOffset) {
@@ -148,8 +148,8 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
           reply.complete(Uint8List.fromList(value));
         }
       });
-      await _guard(
-          _control!.setNotifyValue(true), const Duration(seconds: 10), '启用状态通知');
+      await _guard(_control!.setNotifyValue(true), const Duration(seconds: 10),
+          '启用状态通知');
       _listenConnectionState();
       _prepared = true;
       _emit(sessionId, message: '设备已连接，请选择匹配的固件', ready: true);
@@ -205,11 +205,12 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
       if (bufferSize == 0) {
         throw StateError('设备未启用 DFU 缓冲校验');
       }
-      final blockSize = math.min(bufferSize, image.bytes.length).toInt();
+      final otaBytes = image.otaBytes;
+      final blockSize = math.min(bufferSize, otaBytes.length).toInt();
 
-      for (var offset = 0; offset < image.bytes.length; offset += blockSize) {
-        final end = math.min(offset + blockSize, image.bytes.length);
-        final block = Uint8List.sublistView(image.bytes, offset, end);
+      for (var offset = 0; offset < otaBytes.length; offset += blockSize) {
+        final end = math.min(offset + blockSize, otaBytes.length);
+        final block = Uint8List.sublistView(otaBytes, offset, end);
         for (var packetOffset = 0;
             packetOffset < block.length;
             packetOffset += packetSize) {
@@ -318,7 +319,8 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
         try {
           await switchCharacteristic.write([0x01], withoutResponse: true);
         } catch (error) {
-          debugPrint('RTL87x3G FFD1 switch write ended with disconnect: $error');
+          debugPrint(
+              'RTL87x3G FFD1 switch write ended with disconnect: $error');
         }
         if (device?.isConnected != true) {
           switched = true;
@@ -332,8 +334,7 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
               'RTL87x3G FFD1 switch attempt $attempt did not reset the device');
           final sessionId = _sessionId;
           if (sessionId != null) {
-            _emit(sessionId,
-                message: '设备未响应切换命令，正在重试（$attempt/3）');
+            _emit(sessionId, message: '设备未响应切换命令，正在重试（$attempt/3）');
           }
           await Future<void>.delayed(const Duration(seconds: 2));
         }
@@ -353,8 +354,8 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
           ),
           const Duration(seconds: 35),
           '连接升级服务');
-      final services = await _guard(
-          _device!.discoverServices(), const Duration(seconds: 20), '发现 OTA 服务');
+      final services = await _guard(_device!.discoverServices(),
+          const Duration(seconds: 20), '发现 OTA 服务');
       _packet = _findCharacteristic(services, _dfuPacket);
       _control = _findCharacteristic(services, _dfuControl);
       _mtu = await negotiatePlatformMtu(_device!.remoteId, desired: 517);
@@ -376,8 +377,8 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
           reply.complete(Uint8List.fromList(value));
         }
       });
-      await _guard(
-          _control!.setNotifyValue(true), const Duration(seconds: 10), '启用状态通知');
+      await _guard(_control!.setNotifyValue(true), const Duration(seconds: 10),
+          '启用状态通知');
       _listenConnectionState();
     } finally {
       _switchingToOtaMode = false;
@@ -558,13 +559,12 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
     if (device != null && device.isConnected) {
       try {
         if (control != null) {
-          await _guard(control.setNotifyValue(false), const Duration(seconds: 5),
-              '关闭状态通知');
+          await _guard(control.setNotifyValue(false),
+              const Duration(seconds: 5), '关闭状态通知');
         }
       } catch (_) {}
       try {
-        await _guard(
-            device.disconnect(), const Duration(seconds: 5), '断开连接');
+        await _guard(device.disconnect(), const Duration(seconds: 5), '断开连接');
       } catch (_) {}
     }
   }

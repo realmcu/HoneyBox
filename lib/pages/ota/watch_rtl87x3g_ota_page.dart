@@ -21,9 +21,9 @@ const watchRtl87x3gBundledUserDataFirmwareAsset =
 const watchRtl87x3gBundledFirmwareName = 'Watch 内置固件';
 const watchRtl87x3gBundledUserDataFirmwareName = 'Watch 内置 UI 资源';
 
-/// Lowers the bundled OTA image into a file the OTA transport can read. Both
-/// images are Realtek MP packages (MP header + IMG header + romfs); the
-/// transport strips the 512-byte MP header and sends only the IMG image.
+/// Lowers the bundled OTA image into a file the OTA transport can read. The App
+/// image is a Realtek MP package; the UI resource ships as a bare IMGHDDR +
+/// romfs image because the watch verifies the SHA256 stored in that header.
 Future<String> stageWatchRtl87x3gBundledFirmware({
   Directory? directory,
   bool userData = false,

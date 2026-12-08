@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
+
 const int rtl87x3gImageHeaderSize = 0x400;
 const int rtl87x3gControlHeaderOffset = 196;
 const int rtl87x3gControlHeaderSize = 16;
@@ -60,6 +62,25 @@ final class Rtl87x3gFirmwareImage {
   int get maxImageSize =>
       rtl87x3gOtaImageCapacity[imageId] ?? rtl87x3gAppBankSize;
   String get kindName => rtl87x3gOtaImageNames[imageId] ?? 'UNKNOWN';
+
+  /// Image bytes with a valid IMG-header SHA256.
+  ///
+  /// The watch verifies `SHA256(header[0x80..0x400) + payload)` against the
+  /// digest stored at header[0x60..0x80] before switching banks (the
+  /// not-ready bit at 0xC5 is cleared for the check). MP packaging stamps the
+  /// version into the header after that digest was produced, which would make
+  /// an MP-wrapped image fail validation. Recomputing it here lets both bare
+  /// and MP-wrapped files flash; the DFU wire still carries only the IMG
+  /// header and payload.
+  Uint8List get otaBytes {
+    final copy = Uint8List.fromList(bytes);
+    final covered = Uint8List.fromList(
+      copy.sublist(0x80, rtl87x3gImageHeaderSize + payloadLength),
+    );
+    covered[0xC5 - 0x80] &= 0xBF;
+    copy.setRange(0x60, 0x80, crypto.sha256.convert(covered).bytes);
+    return copy;
+  }
 
   const Rtl87x3gFirmwareImage({
     required this.bytes,
@@ -159,12 +180,14 @@ final class Rtl87x3gFirmwareImage {
     return isBareImage ? parse(source) : Rtl87x3gOtaPackage.parse(source).image;
   }
 
+  /// XOR of big-endian 16-bit words.
+  ///
+  /// The watch's `dfu_checkbufcrc` divides the length by two, so an odd block
+  /// ignores its trailing unpaired byte instead of rejecting it. A USER_DATA1
+  /// image whose payload is odd ends with exactly such a block.
   static int blockChecksum(List<int> block) {
-    if (block.length.isOdd) {
-      throw const FormatException('DFU 数据块长度必须为偶数');
-    }
     var checksum = 0;
-    for (var i = 0; i < block.length; i += 2) {
+    for (var i = 0; i + 1 < block.length; i += 2) {
       checksum ^= (block[i] << 8) | block[i + 1];
     }
     return checksum & 0xffff;

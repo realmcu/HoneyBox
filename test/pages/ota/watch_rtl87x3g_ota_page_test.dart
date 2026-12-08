@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:honeybox/pages/ota/watch_rtl87x3g_ota_page.dart';
 import 'package:honeybox/providers/watch_ota_result_provider.dart';
@@ -31,7 +33,7 @@ void main() {
     expect(package.image.imageId, rtl87x3gMcuAppImageId);
   });
 
-  test('bundled Watch UI resource is the USER_DATA1 MP package', () async {
+  test('bundled Watch UI resource ships with a valid header hash', () async {
     final directory =
         await Directory.systemTemp.createTemp('watch-ota-user-data-');
     addTearDown(() => directory.delete(recursive: true));
@@ -41,16 +43,17 @@ void main() {
       userData: true,
     );
     final bytes = await File(path).readAsBytes();
-    // The bundled file carries MP header + IMG header + romfs; the transport
-    // sends only the IMG image that the package exposes.
-    final package = Rtl87x3gOtaPackage.parse(bytes);
-    final image = package.image;
+    final image = Rtl87x3gFirmwareImage.parseOtaFile(bytes);
 
-    expect(bytes.sublist(0, 2), [0x01, 0x00]);
-    expect(package.mpImageId, rtl87x3gUserData1ImageId);
     expect(image.imageSize, greaterThan(6000000));
     expect(image.icType, rtl87x3gIcType);
     expect(image.imageId, rtl87x3gUserData1ImageId);
+    final ota = image.otaBytes;
+    final covered = Uint8List.fromList(
+      ota.sublist(0x80, rtl87x3gImageHeaderSize + image.payloadLength),
+    );
+    covered[0xC5 - 0x80] &= 0xBF;
+    expect(ota.sublist(0x60, 0x80), crypto.sha256.convert(covered).bytes);
   });
 
   group('watchOtaResultMessage', () {

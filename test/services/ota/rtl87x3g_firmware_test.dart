@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:honeybox/services/ota/device_probe.dart';
 import 'package:honeybox/services/ota/firmware_inspection.dart';
@@ -79,6 +80,22 @@ void main() {
       Rtl87x3gFirmwareImage.blockChecksum([0x12, 0x34, 0x56, 0x78]),
       0x444c,
     );
+    // The watch rounds an odd length down and ignores the last byte.
+    expect(Rtl87x3gFirmwareImage.blockChecksum([0x12, 0x34, 0x56]), 0x1234);
+    expect(Rtl87x3gFirmwareImage.blockChecksum([0x56]), 0);
+  });
+
+  test('recomputes the IMG-header SHA256 before transfer', () {
+    final bytes = buildImage();
+    bytes.fillRange(0x60, 0x80, 0);
+    final image = Rtl87x3gFirmwareImage.parse(bytes);
+    final fixed = image.otaBytes;
+    final covered = Uint8List.fromList(
+      fixed.sublist(0x80, rtl87x3gImageHeaderSize + image.payloadLength),
+    );
+    covered[0xC5 - 0x80] &= 0xBF;
+    expect(fixed.sublist(0x60, 0x80), crypto.sha256.convert(covered).bytes);
+    expect(bytes.sublist(0x60, 0x80), everyElement(0));
   });
 
   test('parses the app_MP package and extracts the DFU image', () {
