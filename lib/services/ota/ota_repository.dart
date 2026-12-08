@@ -32,6 +32,7 @@ class OtaSessionRecord {
   final int? targetVersion, expectedIcType;
   final OtaFailure? failure;
   final String deviceIdMasked, firmwareName, firmwareSha256;
+
   /// Only an MCUAPP image changes the version the device reports back, so the
   /// post-OTA version check is meaningless for DSP / config / patch images.
   final bool appVersionPostcheck;

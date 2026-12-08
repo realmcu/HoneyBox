@@ -9,7 +9,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Allow the target to be handed over per run (adb push), so one build can
   // walk several images instead of rebuilding per image.
-  const external = '/storage/emulated/0/Android/data/com.honeygui.honeybox/files';
+  const external =
+      '/storage/emulated/0/Android/data/com.honeygui.honeybox/files';
   final request = File('$external${Platform.pathSeparator}ota_target.txt');
   var deviceArg = const String.fromEnvironment('DEVICE_ID');
   var imageArg = const String.fromEnvironment('IMAGE_PATH');

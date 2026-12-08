@@ -162,6 +162,7 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
   final Stopwatch _transferClock = Stopwatch();
   Timer? _metricsTicker;
   int? _firmwareBytes;
+
   /// Last time the platform said anything. A run that goes quiet is stuck, not
   /// slow: every phase emits progress, so silence means a dropped GATT op.
   DateTime? _lastEventAt;
