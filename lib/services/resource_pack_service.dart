@@ -421,7 +421,9 @@ class ResourcePackService {
       if (sha != info.sha256) {
         throw ResourcePackException('校验失败：资源包 sha256 与 Release 声明不一致');
       }
-      return _installZip(tmp, info, root);
+      // `await` 是必须的：`return future` 会让异常绕过下面的 catch，
+      // 校验/安装失败时临时包就留在磁盘上。
+      return await _installZip(tmp, info, root);
     } catch (e) {
       try {
         if (await tmp.exists()) await tmp.delete();
