@@ -5,6 +5,13 @@ import 'i18n/app_strings.dart';
 import 'providers/language_provider.dart';
 import 'theme/app_theme.dart';
 import 'pages/ebadge/ebadge_app_root.dart';
+import 'pages/ebadge/ebadge_bind_page.dart';
+import 'pages/ebadge/ebadge_info_page.dart';
+import 'pages/ebadge/ebadge_ota_page.dart';
+import 'pages/ebadge/ebadge_raw_page.dart';
+import 'pages/ebadge/ebadge_stream_page.dart';
+import 'pages/ebadge/ebadge_xfer_page.dart';
+import 'pages/ebadge/ebadge_xfer_spec.dart';
 import 'pages/ebadge/ebadge_debug_page.dart';
 import 'pages/launcher/app_launcher_page.dart';
 import 'pages/image/image_page.dart';
@@ -14,8 +21,10 @@ import 'pages/slideshow/slideshow_page.dart';
 import 'pages/stream/stream_page.dart';
 import 'pages/wifi/wifi_page.dart';
 import 'pages/chip_config/chip_config_page.dart';
+import 'pages/device/device_settings_page.dart';
 import 'pages/settings/settings_page.dart';
 import 'pages/settings/cache_management_page.dart';
+import 'pages/settings/resource_pack_page.dart';
 import 'pages/watch/pages/watch_face_page.dart';
 import 'pages/watch/pages/watch_notification_page.dart';
 import 'pages/watch/pages/watch_health_page.dart';
@@ -96,12 +105,102 @@ class _HoneyBoxAppState extends ConsumerState<HoneyBoxApp> {
               );
               break;
             case '/ebadge-debug':
+              // Xpy 的功能总览：六个功能页的入口（卡片已经能直达，这里只是
+              // 从某个功能页里"回到其它功能"的落点）。
               page = EBadgeDebugPage(
                 deviceName: args?['deviceName'] ?? '',
                 deviceId: args?['deviceId'] ?? '',
               );
               break;
+            case '/ebadge-bind':
+              page = EBadgeBindPage(
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            // 传文件按功能包（0x80–0x86）分成 7 页，规格见
+            // `pages/ebadge/ebadge_xfer_spec.dart`。一个路由一个包，页面由 spec
+            // 驱动 —— 而不是一个页面里再让用户选包类型。
+            case '/ebadge-xfer-still':
+              page = EBadgeXferPage(
+                spec: kXferSpecStill,
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/ebadge-xfer-video':
+              page = EBadgeXferPage(
+                spec: kXferSpecVideo,
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/ebadge-xfer-star':
+              page = EBadgeXferPage(
+                spec: kXferSpecStar,
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/ebadge-xfer-text-solid':
+              page = EBadgeXferPage(
+                spec: kXferSpecTextSolid,
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/ebadge-xfer-text-image':
+              page = EBadgeXferPage(
+                spec: kXferSpecTextImage,
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/ebadge-xfer-tear':
+              page = EBadgeXferPage(
+                spec: kXferSpecTear,
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/ebadge-xfer-pet':
+              page = EBadgeXferPage(
+                spec: kXferSpecPet,
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/ebadge-stream':
+              page = EBadgeStreamPage(
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/ebadge-ota':
+              page = EBadgeOtaPage(
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/ebadge-info':
+              page = EBadgeInfoPage(
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
+            case '/ebadge-raw':
+              page = EBadgeRawPage(
+                deviceName: args?['deviceName'] ?? '',
+                deviceId: args?['deviceId'] ?? '',
+              );
+              break;
             // Drawer / dashboard entries — device-independent, so args are ignored.
+            case '/ebadge-assets':
+              page = ResourcePackPage(autoStart: args?['autoStart'] == '1');
+              break;
+            case '/device-settings':
+              page = const DeviceSettingsPage();
+              break;
             case '/chip-config':
               page = const ChipConfigPage();
               break;

@@ -34,12 +34,21 @@ class VideoConvertResult {
   final int frameCount;
   final double fps;
 
+  /// 首帧 JPEG（只有 MJPEG 路径会给）。App 里没有 AVI/JPEG 帧的解码器，所以
+  /// 发送前的预览只能由编码侧顺手交出来。
+  final Uint8List? preview;
+
+  /// 均匀抽样的若干帧 JPEG（≤24），页面拿它"播放"预览。
+  final List<Uint8List> previewFrames;
+
   const VideoConvertResult({
     required this.avi,
     required this.width,
     required this.height,
     required this.frameCount,
     required this.fps,
+    this.preview,
+    this.previewFrames = const [],
   });
 }
 
@@ -273,6 +282,8 @@ class ConverterService {
     CropN? crop,
     int maxFrames = 300,
     int bgColor = 0xFF000000,
+    // xpy eBadge 的圆屏：原生在每帧合成后把圆外涂黑（见 VideoConverter.resizeFrame）。
+    bool roundMask = false,
     void Function(int done, int total)? onProgress,
   }) async {
     _ensureHandler();
@@ -291,6 +302,7 @@ class ConverterService {
         'cropMode': cropMode,
         'maxFrames': maxFrames,
         'bgColor': bgColor,
+        'roundMask': roundMask,
         if (crop != null)
           'crop': {
             'nx': crop.nx,
@@ -306,6 +318,70 @@ class ConverterService {
         height: (map['height'] as num).toInt(),
         frameCount: (map['frameCount'] as num).toInt(),
         fps: (map['fps'] as num).toDouble(),
+      );
+    } finally {
+      _activeProgress = null;
+    }
+  }
+
+  /// 视频/GIF → **MJPEG AVI**（帧是 YUV420 baseline JPEG）。
+  ///
+  /// 对齐设计工具 `tools/video-converter-ts` 的
+  /// `ffmpeg -vcodec mjpeg -pix_fmt yuvj420p -q:v <n>`：原生侧用
+  /// `YuvImage.compressToJpeg` 出 4:2:0 帧，再按工具那套 **8 字节帧对齐**
+  /// 装进 AVI（首帧靠固定的 232 字节头天然对齐，后续帧靠 APP1 填充）。
+  ///
+  /// 和 [convertVideo] 的区别：
+  ///   - 编码器是 MJPEG，不是 Cinepak —— 没有 refine/strips/skipThresh/keyint；
+  ///   - [quality] 是 libjpeg 的 1..100（越大越好），**不是** ffmpeg 的 `-q:v`；
+  ///   - 尺寸用设备的**视频**口径（368 / 480），与静图 466 无关，且必须是偶数
+  ///     （4:2:0 要求）。
+  Future<VideoConvertResult> convertVideoMjpeg({
+    required String path,
+    int width = 368,
+    int height = 368,
+    int fps = 10,
+    int quality = 80,
+    String cropMode = 'cover',
+    CropN? crop,
+    int maxFrames = 300,
+    int bgColor = 0xFF000000,
+    bool roundMask = false,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    _ensureHandler();
+    _activeProgress = onProgress;
+    try {
+      final res = await _method.invokeMethod('convertVideoMjpeg', {
+        'path': path,
+        'width': width,
+        'height': height,
+        'fps': fps,
+        'quality': quality,
+        'cropMode': cropMode,
+        'maxFrames': maxFrames,
+        'bgColor': bgColor,
+        'roundMask': roundMask,
+        if (crop != null)
+          'crop': {
+            'nx': crop.nx,
+            'ny': crop.ny,
+            'nw': crop.nw,
+            'nh': crop.nh,
+          },
+      });
+      final map = (res as Map).cast<dynamic, dynamic>();
+      return VideoConvertResult(
+        avi: map['avi'] as Uint8List,
+        width: (map['width'] as num).toInt(),
+        height: (map['height'] as num).toInt(),
+        frameCount: (map['frameCount'] as num).toInt(),
+        fps: (map['fps'] as num).toDouble(),
+        preview: map['preview'] as Uint8List?,
+        previewFrames: (map['previews'] as List?)
+                ?.map((e) => e as Uint8List)
+                .toList(growable: false) ??
+            const [],
       );
     } finally {
       _activeProgress = null;

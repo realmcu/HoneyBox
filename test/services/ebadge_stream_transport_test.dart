@@ -42,9 +42,10 @@ void main() {
   Uint8List frame(int n, [int fill = 0x41]) =>
       Uint8List.fromList(List.filled(n, fill));
 
-  Uint8List ackOk() => Uint8List.fromList([0x45, 0x42, 0x58, 0x52, 1, 0, 0, 0]);
+  // V1.6 极性：status 0x00 = 成功、0x01 = 失败（旧实现是反的）。
+  Uint8List ackOk() => Uint8List.fromList([0x45, 0x42, 0x58, 0x52, 0, 0, 0, 0]);
   Uint8List ackFail(int reason) =>
-      Uint8List.fromList([0x45, 0x42, 0x58, 0x52, 0, reason, 0, 0]);
+      Uint8List.fromList([0x45, 0x42, 0x58, 0x52, 1, reason, 0, 0]);
 
   Future<EBadgeStreamTransport> connected() async {
     final t = EBadgeStreamTransport();

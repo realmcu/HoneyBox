@@ -2,7 +2,9 @@ package com.honeygui.honeybox
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.RectF
@@ -49,12 +51,22 @@ class VideoConverter {
         val height: Int,
         val frameCount: Int,
         val fps: Double,
+        /** 首帧 JPEG（MJPEG 路径才有）—— 页面拿它做发送前预览。 */
+        val preview: ByteArray? = null,
+        /** 均匀抽样的若干帧 JPEG：页面没有解码器，只能靠它"播放"预览。 */
+        val previews: List<ByteArray> = emptyList(),
     )
 
     class Thumb(val png: ByteArray, val width: Int, val height: Int, val isGif: Boolean)
 
     /** A short set of downscaled PNG frames + the real-time interval between them. */
     class PreviewClip(val frames: List<ByteArray>, val intervalMs: Int)
+
+    /** Paints the area outside the round-screen disc (xpy eBadge: black corners). */
+    private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        style = Paint.Style.FILL
+    }
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
         isFilterBitmap = true
@@ -353,6 +365,11 @@ class VideoConverter {
     }
 
     // Crop/scale a source bitmap into `dst` (reused) and read out RGBA bytes.
+    //
+    // roundMask paints everything outside the inscribed circle opaque black — the
+    // xpy eBadge screen is round, so a square frame's corners must not carry
+    // content. It is applied last (after the crop/scale) so it masks the final
+    // composite, and it is idempotent for both the crop and cover branches.
     private fun resizeFrame(
         src: Bitmap,
         dst: Bitmap,
@@ -362,6 +379,7 @@ class VideoConverter {
         cropMode: String,
         crop: DoubleArray?,
         bgColor: Int,
+        roundMask: Boolean,
         pixels: IntArray,
         rgba: ByteArray,
     ): ByteArray {
@@ -391,6 +409,17 @@ class VideoConverter {
             val dstR = RectF(0f, 0f, dstW.toFloat(), dstH.toFloat())
             canvas.drawColor(0, PorterDuff.Mode.CLEAR)
             canvas.drawBitmap(src, srcR, dstR, paint)
+        }
+
+        if (roundMask) {
+            // INVERSE_EVEN_ODD over (square + circle) = everything outside the
+            // disc; painted black so the corners read as off-screen.
+            val mask = Path().apply {
+                fillType = Path.FillType.INVERSE_EVEN_ODD
+                addRect(0f, 0f, dstW.toFloat(), dstH.toFloat(), Path.Direction.CW)
+                addCircle(dstW / 2f, dstH / 2f, minOf(dstW, dstH) / 2f, Path.Direction.CW)
+            }
+            canvas.drawPath(mask, maskPaint)
         }
 
         dst.getPixels(pixels, 0, dstW, 0, 0, dstW, dstH)
@@ -423,6 +452,7 @@ class VideoConverter {
         crop: DoubleArray?,
         maxFrames: Int,
         bgColor: Int,
+        roundMask: Boolean,
         cancel: AtomicBoolean,
         progress: Progress?,
     ): Result {
@@ -437,7 +467,7 @@ class VideoConverter {
         if (isGif(path)) {
             return convertGif(
                 path, outW, outH, targetFps, quality, refine, strips, skipThresh, keyint,
-                cropMode, crop, maxFrames, bgColor, cancel, progress,
+                cropMode, crop, maxFrames, bgColor, roundMask, cancel, progress,
             )
         }
 
@@ -486,7 +516,7 @@ class VideoConverter {
                             continue
                         }
                         try {
-                            resizeFrame(bmp, dst, canvas, outW, outH, cropMode, crop, bgColor, pixels, rgba)
+                            resizeFrame(bmp, dst, canvas, outW, outH, cropMode, crop, bgColor, roundMask, pixels, rgba)
                             session.encodeAndAdd(rgba)
                         } finally {
                             bmp.recycle()
@@ -504,6 +534,197 @@ class VideoConverter {
             }
         } finally {
             releaseRetriever(r)
+        }
+    }
+
+    // ── MJPEG (aligned with tools/video-converter-ts) ───────────────────────
+    //
+    // The design tool converts with
+    //   ffmpeg -i in -an [-r fps] -vcodec mjpeg -pix_fmt yuvj420p -q:v <n> out.avi
+    // i.e. every frame is a YUV420 baseline JPEG, and each frame's data starts on
+    // an 8-byte boundary (see MjpgAviMuxer). Sizes are the device's *video*
+    // geometry (368 / 480), which is independent of the 466-px still image.
+    //
+    // [quality] is the libjpeg quality 1..100 (higher = better/larger). The tool's
+    // `-q:v` is ffmpeg's qscale (1 best .. 31 worst) — a different scale, so the
+    // UI exposes 1..100 directly rather than pretending they are the same knob.
+    fun convertMjpeg(
+        path: String,
+        dstW: Int,
+        dstH: Int,
+        targetFps: Int,
+        quality: Int,
+        cropMode: String,
+        crop: DoubleArray?,
+        maxFrames: Int,
+        bgColor: Int,
+        roundMask: Boolean,
+        cancel: AtomicBoolean,
+        progress: Progress?,
+    ): Result {
+        require(dstW > 0 && dstH > 0) { "分辨率无效" }
+        // 4:2:0 要求偶数边长。368/480 本来就满足，这里只是不把奇数尺寸喂炸。
+        val outW = (dstW + 1) and 1.inv()
+        val outH = (dstH + 1) and 1.inv()
+        val encoder = MjpgFrameEncoder(outW, outH, quality)
+        val frames = ArrayList<ByteArray>()
+
+        val (count, outFps) = emitFrames(
+            path, outW, outH, targetFps, cropMode, crop, maxFrames, bgColor,
+            roundMask, cancel, progress,
+        ) { rgba -> frames.add(encoder.encode(rgba)) }
+
+        if (frames.isEmpty()) throw RuntimeException("未能解码出任何帧")
+        val muxFps = maxOf(1, Math.round(outFps).toInt())
+        return Result(
+            MjpgAviMuxer.buildAvi(frames, outW, outH, muxFps),
+            outW, outH, count, outFps,
+            preview = frames.first(),
+            previews = buildPreviewFrames(frames),
+        )
+    }
+
+    /**
+     * 均匀抽 ≤[max] 帧做预览。
+     *
+     * App 里没有 AVI/JPEG 帧解码器，页面要"播放"预览只能由编码侧把这些帧原样
+     * 带回去。抽帧而不是全给：一帧几十 KB，150 帧就是几 MB 的 Java 堆。
+     */
+    private fun buildPreviewFrames(frames: List<ByteArray>, max: Int = 24): List<ByteArray> {
+        if (frames.size <= max) return frames
+        val step = frames.size.toDouble() / max
+        return (0 until max).map { i ->
+            frames[(i * step).toInt().coerceIn(0, frames.size - 1)]
+        }
+    }
+
+    /**
+     * 采样 + 裁切/缩放 + 圆屏遮罩，逐帧把 RGBA 交给 [encode]。
+     *
+     * 视频走 MediaMetadataRetriever，GIF 走 android.graphics.Movie —— 采样节拍、
+     * 合成背景、裁切参数与 Cinepak 那条链路完全一致，区别只在谁来编码。返回
+     * (帧数, 输出帧率)。
+     */
+    private fun emitFrames(
+        path: String,
+        outW: Int,
+        outH: Int,
+        targetFps: Int,
+        cropMode: String,
+        crop: DoubleArray?,
+        maxFrames: Int,
+        bgColor: Int,
+        roundMask: Boolean,
+        cancel: AtomicBoolean,
+        progress: Progress?,
+        encode: (ByteArray) -> Unit,
+    ): Pair<Int, Double> {
+        val dst = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(dst)
+        val pixels = IntArray(outW * outH)
+        val rgba = ByteArray(outW * outH * 4)
+        try {
+            if (!isGif(path)) {
+                val r = MediaMetadataRetriever()
+                try {
+                    r.setDataSource(path)
+                    val durationMs =
+                        r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull() ?: 0L
+                    val durationSec = durationMs / 1000.0
+                    var nativeFps = 25.0
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        val frameCount =
+                            r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+                                ?.toIntOrNull() ?: 0
+                        if (frameCount > 0 && durationSec > 0) nativeFps = frameCount / durationSec
+                    }
+                    if (nativeFps <= 0) nativeFps = 25.0
+
+                    val outFps = minOf(targetFps.toDouble(), nativeFps)
+                    var estTotal = if (durationSec > 0) floor(durationSec * outFps).toInt() else 0
+                    if (estTotal > maxFrames) estTotal = maxFrames
+                    val plannedTotal = maxOf(1, estTotal)
+
+                    var encoded = 0
+                    var j = 0
+                    while (j < plannedTotal && encoded < maxFrames) {
+                        if (cancel.get()) throw Cancelled()
+                        val tUs = Math.round(j / outFps * 1_000_000.0)
+                        val bmp = r.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        if (bmp == null) {
+                            if (encoded > 0) break
+                            j++
+                            continue
+                        }
+                        try {
+                            resizeFrame(
+                                bmp, dst, canvas, outW, outH, cropMode, crop,
+                                bgColor, roundMask, pixels, rgba,
+                            )
+                            encode(rgba)
+                        } finally {
+                            bmp.recycle()
+                        }
+                        encoded++
+                        progress?.onProgress(encoded, maxOf(estTotal, encoded))
+                        j++
+                    }
+                    return Pair(encoded, outFps)
+                } finally {
+                    releaseRetriever(r)
+                }
+            }
+
+            // GIF:android.graphics.Movie 逐帧合成到不透明背景上。
+            @Suppress("DEPRECATION")
+            val bytes = File(path).readBytes()
+            @Suppress("DEPRECATION")
+            val movie = android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size)
+                ?: throw RuntimeException("无法解析 GIF")
+            val gw = movie.width()
+            val gh = movie.height()
+            if (gw <= 0 || gh <= 0) throw RuntimeException("GIF 尺寸无效")
+            val durationMs = movie.duration()
+            val durationSec = durationMs / 1000.0
+            val frameCount = countGifFrames(bytes)
+            var nativeFps = 10.0
+            if (frameCount > 0 && durationSec > 0) nativeFps = frameCount / durationSec
+            if (nativeFps <= 0) nativeFps = 10.0
+
+            val outFps = minOf(targetFps.toDouble(), nativeFps)
+            val plannedTotal = MediaFramePlanner.plannedFrameCount(
+                durationMs.toLong(), outFps, maxFrames, preservePartialInterval = true,
+            )
+            val opaqueBg = bgColor or 0xFF000000.toInt()
+            val srcBmp = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
+            val srcCanvas = Canvas(srcBmp)
+            try {
+                var encoded = 0
+                var j = 0
+                while (j < plannedTotal && encoded < maxFrames) {
+                    if (cancel.get()) throw Cancelled()
+                    val tMs = MediaFramePlanner.presentationTimestampMs(
+                        j, outFps, durationMs.toLong(),
+                    ).toInt()
+                    srcCanvas.drawColor(opaqueBg, PorterDuff.Mode.SRC)
+                    movie.setTime(tMs)
+                    movie.draw(srcCanvas, 0f, 0f)
+                    resizeFrame(
+                        srcBmp, dst, canvas, outW, outH, cropMode, crop,
+                        bgColor, roundMask, pixels, rgba,
+                    )
+                    encode(rgba)
+                    encoded++
+                    progress?.onProgress(encoded, maxOf(plannedTotal, encoded))
+                    j++
+                }
+                return Pair(encoded, outFps)
+            } finally {
+                srcBmp.recycle()
+            }
+        } finally {
+            dst.recycle()
         }
     }
 
@@ -527,6 +748,7 @@ class VideoConverter {
         crop: DoubleArray?,
         maxFrames: Int,
         bgColor: Int,
+        roundMask: Boolean,
         cancel: AtomicBoolean,
         progress: Progress?,
     ): Result {
@@ -574,7 +796,7 @@ class VideoConverter {
                     srcCanvas.drawColor(opaqueBg, PorterDuff.Mode.SRC)
                     movie.setTime(tMs)
                     movie.draw(srcCanvas, 0f, 0f)
-                    resizeFrame(srcBmp, dst, canvas, dstW, dstH, cropMode, crop, bgColor, pixels, rgba)
+                    resizeFrame(srcBmp, dst, canvas, dstW, dstH, cropMode, crop, bgColor, roundMask, pixels, rgba)
                     session.encodeAndAdd(rgba)
                     encodedCount++
                     progress?.onProgress(encodedCount, maxOf(plannedTotal, encodedCount))

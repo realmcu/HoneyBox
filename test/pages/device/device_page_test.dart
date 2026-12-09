@@ -11,13 +11,30 @@ import 'package:honeybox/theme/app_theme.dart';
 /// 绑定表读写走 `getApplicationSupportDirectory`(平台通道),在 widget 测试里必然
 /// 失败 —— [DeviceTypeBindingStore] 对此是「尽力而为」,失败退回默认类型,所以这些
 /// 用例跑的就是「没绑过」那条路,正好是首次连接的真实情形。
+/// Xpy 卡片:5 个命令族 + 传文件按功能包拆成的 7 页(顺序与目录一致)。
+const List<String> _xpyTitles = [
+  '绑定与登录',
+  '静态图片',
+  '动态视频',
+  '星语',
+  '应援·纯色',
+  '应援·背景图',
+  '撕拉吧唧',
+  '萌宠视频',
+  '同屏预览',
+  'OTA 升级',
+  '设备信息与设置',
+  '原始命令',
+];
+
 void main() {
   setUp(() {
     // 默认的 800×600 测试窗口装不下 Demo 的三行卡片,而 GridView 只构建可见
     // 区域 —— 不放大窗口,后面的卡片根本不存在,`find.byType` 会漏掉它们。
     final view =
         TestWidgetsFlutterBinding.instance.platformDispatcher.views.first;
-    view.physicalSize = const Size(400, 900);
+    // 窗口要装得下 Xpy 的 12 张卡(GridView 只构建可见区域)。
+    view.physicalSize = const Size(400, 1200);
     view.devicePixelRatio = 1.0;
   });
 
@@ -129,7 +146,7 @@ void main() {
   });
 
   group('切换类型', () {
-    testWidgets('点设备栏弹出选择,选 Mi 之后只列协议调试', (tester) async {
+    testWidgets('点设备栏弹出选择,选 Xpy 之后只列协议功能卡', (tester) async {
       await tester.pumpWidget(buildPage());
       await tester.pump();
 
@@ -139,12 +156,12 @@ void main() {
       expect(title.textAlign, TextAlign.center);
       expect(find.textContaining('选择后自动记住'), findsNothing);
 
-      await tester.tap(find.text('Mi'));
+      await tester.tap(find.text('Xpy'));
       await tester.pumpAndSettle();
 
-      expect(cardTitles(tester), ['协议调试']);
+      expect(cardTitles(tester), _xpyTitles);
       // 设备栏跟着变成当前类型 —— 它就是那个下拉按钮的标签。
-      expect(find.text('Mi'), findsOneWidget);
+      expect(find.text('Xpy'), findsOneWidget);
       expect(find.text('Demo'), findsNothing);
     });
 
@@ -153,9 +170,9 @@ void main() {
       await tester.pump();
 
       await openTypeSheet(tester);
-      await tester.tap(find.text('Mi'));
+      await tester.tap(find.text('Xpy'));
       await tester.pumpAndSettle();
-      expect(cardTitles(tester), ['协议调试']);
+      expect(cardTitles(tester), _xpyTitles);
 
       await openTypeSheet(tester);
       await tester.tap(find.text('Demo'));
@@ -213,11 +230,11 @@ void main() {
     await tester.pump();
 
     await openTypeSheet(tester);
-    await tester.tap(find.text('Mi'));
+    await tester.tap(find.text('Xpy'));
     await tester.pumpAndSettle();
 
-    expect(cardTitles(tester), ['协议调试']);
-    expect(find.text('Mi'), findsOneWidget);
-    expect(DeviceType.values, contains(DeviceType.mi));
+    expect(cardTitles(tester), _xpyTitles);
+    expect(find.text('Xpy'), findsOneWidget);
+    expect(DeviceType.values, contains(DeviceType.xpy));
   });
 }

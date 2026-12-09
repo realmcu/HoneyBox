@@ -339,6 +339,20 @@ jobs:
           name: honeybox-windows-release
           path: release-artifacts/windows/
 
+      # 把字体 + demo 示例素材打成一个整包挂到同一个 Release 上。
+      # 版本号只来自 assets/ebadge_pack_version.txt；资产名固定 ebadge-assets-pack.zip。
+      - name: Pack eBadge asset bundle
+        id: pack
+        run: |
+          set -euo pipefail
+          pack_version="$(tr -d '[:space:]' < assets/ebadge_pack_version.txt)"
+          test -n "${pack_version}"
+          python3 tool/pack_assets.py --out release-artifacts \
+            --version "${pack_version}" --min-app "${RELEASE_TAG#v}" | tee /tmp/pack.log
+          meta="$(grep '^EBADGE-ASSETS:' /tmp/pack.log | head -n 1)"
+          test -n "$meta"
+          echo "meta=$meta" >> "$GITHUB_OUTPUT"
+
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
@@ -352,6 +366,9 @@ jobs:
             ### Downloads
             - **Android release APK** - `honeybox-android-apk`
             - **Windows x64** - `honeybox-windows-release`
+            - **eBadge asset pack** - `ebadge-assets-pack.zip`
+
+            ${{ steps.pack.outputs.meta }}
           files: |
             release-artifacts/**
           prerelease: false

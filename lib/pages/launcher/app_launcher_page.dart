@@ -8,15 +8,11 @@ import '../../providers/language_provider.dart';
 import '../../services/app_settings.dart';
 import '../../providers/current_app_provider.dart';
 import '../ebadge/ebadge_app_root.dart';
-import '../shared/update_flow.dart';
 import '../watch/watch_app_root.dart';
 import 'app_catalog.dart';
 import 'connected_app.dart';
 import 'widgets/app_card.dart';
-
-/// Sentinel value for the overflow-menu entry that is an *action* rather than a
-/// route push (all other values are route names).
-const String _kUpdateAction = '#check-update';
+import '../shared/update_flow.dart';
 
 /// APK 打开时首先看到的页面。
 /// 从 [kAppCatalog] 读取应用清单，展示为卡片列表。点击后 push 对应
@@ -31,11 +27,18 @@ class AppLauncherPage extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(strings.launcherTitle),
+        // 左上角 = 检查更新（设置入口在 eBadge 页的抽屉里），右上角只留语言。
+        leading: IconButton(
+          icon: const Icon(Icons.system_update_alt),
+          tooltip: strings.menuCheckUpdate,
+          onPressed: () => runUpdateCheck(context),
+        ),
         actions: [
           // Language lives here rather than inside the dashboard: it now drives
           // both this app and the native dashboard, so it belongs one level up.
+          // Windows 的"语言"图标是「A 文」这种字形，Material 里对应 translate。
           PopupMenuButton<AppLanguage>(
-            icon: const Icon(Icons.language),
+            icon: const Icon(Icons.translate),
             tooltip: strings.languageTooltip,
             onSelected: (language) => setAppLanguage(ref, language),
             itemBuilder: (context) => [
@@ -49,22 +52,6 @@ class AppLauncherPage extends ConsumerWidget {
                     AppLanguage.en => strings.languageEnglish,
                   }),
                 ),
-            ],
-          ),
-          PopupMenuButton<String>(
-            onSelected: (v) {
-              // The update entry runs in place; every other entry is a route.
-              if (v == _kUpdateAction) {
-                runUpdateCheck(context);
-                return;
-              }
-              Navigator.pushNamed(context, v);
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                  value: '/chip-config', child: Text(strings.menuChipConfig)),
-              PopupMenuItem(
-                  value: _kUpdateAction, child: Text(strings.menuCheckUpdate)),
             ],
           ),
         ],

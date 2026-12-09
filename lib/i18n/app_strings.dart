@@ -56,11 +56,14 @@ abstract class AppStrings {
   String get launcherTitle;
   String get menuChipConfig;
   String get menuCheckUpdate;
+  String get drawerResourcePack;
+  String get drawerDeviceSettings;
   String get drawerChipConfig;
   String get drawerSettings;
   String get settingsTitle;
   String get settingsSectionStorage;
   String get settingsSectionBluetooth;
+  String get settingsSectionApp;
   String get settingsSectionDebug;
   String get settingsCacheLimit;
   String settingsUsedOf(String used, int limitMB);
@@ -186,7 +189,7 @@ class ZhStrings extends AppStrings {
 
   @override
   String appSubtitle(AppId id) => switch (id) {
-        AppId.ebadge => '电子胸牌调试与内容管理',
+        AppId.ebadge => '电子徽章/工牌调试与内容管理',
         AppId.watch => '智能手表配对与调试',
         AppId.dashboard => '高德地图模拟导航与仪表投屏',
       };
@@ -199,7 +202,18 @@ class ZhStrings extends AppStrings {
         DeviceFeatureId.slideshow => featureSlideshow,
         DeviceFeatureId.stream => featureStream,
         DeviceFeatureId.ota => featureOta,
-        DeviceFeatureId.debug => featureDebug,
+        DeviceFeatureId.xpyBind => '绑定与登录',
+        DeviceFeatureId.xpyXferStill => '静态图片',
+        DeviceFeatureId.xpyXferVideo => '动态视频',
+        DeviceFeatureId.xpyXferStar => '星语',
+        DeviceFeatureId.xpyXferTextSolid => '应援·纯色',
+        DeviceFeatureId.xpyXferTextImage => '应援·背景图',
+        DeviceFeatureId.xpyXferTear => '撕拉吧唧',
+        DeviceFeatureId.xpyXferPet => '萌宠视频',
+        DeviceFeatureId.xpyStream => '同屏预览',
+        DeviceFeatureId.xpyOta => 'OTA 升级',
+        DeviceFeatureId.xpyInfo => '设备信息与设置',
+        DeviceFeatureId.xpyRaw => '原始命令',
       };
 
   @override
@@ -283,6 +297,12 @@ class ZhStrings extends AppStrings {
   String get menuCheckUpdate => '检查更新';
 
   @override
+  String get drawerResourcePack => '资源包';
+
+  @override
+  String get drawerDeviceSettings => '设备设置';
+
+  @override
   String get drawerChipConfig => '芯片配置';
 
   @override
@@ -296,6 +316,9 @@ class ZhStrings extends AppStrings {
 
   @override
   String get settingsSectionBluetooth => '蓝牙';
+
+  @override
+  String get settingsSectionApp => '应用';
 
   @override
   String get settingsSectionDebug => '调试';
@@ -647,7 +670,8 @@ class EnStrings extends AppStrings {
 
   @override
   String appSubtitle(AppId id) => switch (id) {
-        AppId.ebadge => 'Badge debugging and content management',
+        AppId.ebadge =>
+          'Electronic badge / work-pass debugging and content management',
         AppId.watch => 'Watch pairing and debugging',
         AppId.dashboard => 'AMap simulated navigation and meter casting',
       };
@@ -660,7 +684,18 @@ class EnStrings extends AppStrings {
         DeviceFeatureId.slideshow => featureSlideshow,
         DeviceFeatureId.stream => featureStream,
         DeviceFeatureId.ota => featureOta,
-        DeviceFeatureId.debug => featureDebug,
+        DeviceFeatureId.xpyBind => 'Binding & Login',
+        DeviceFeatureId.xpyXferStill => 'Still Image',
+        DeviceFeatureId.xpyXferVideo => 'Dynamic Video',
+        DeviceFeatureId.xpyXferStar => 'Star Words',
+        DeviceFeatureId.xpyXferTextSolid => 'Cheer (Solid)',
+        DeviceFeatureId.xpyXferTextImage => 'Cheer (Background)',
+        DeviceFeatureId.xpyXferTear => 'Tear Badge',
+        DeviceFeatureId.xpyXferPet => 'Pet Video',
+        DeviceFeatureId.xpyStream => 'Screen Mirror',
+        DeviceFeatureId.xpyOta => 'OTA Update',
+        DeviceFeatureId.xpyInfo => 'Device Info & Settings',
+        DeviceFeatureId.xpyRaw => 'Raw Commands',
       };
 
   @override
@@ -744,6 +779,12 @@ class EnStrings extends AppStrings {
   String get menuCheckUpdate => 'Check for updates';
 
   @override
+  String get drawerResourcePack => 'Asset pack';
+
+  @override
+  String get drawerDeviceSettings => 'Device settings';
+
+  @override
   String get drawerChipConfig => 'Chip configuration';
 
   @override
@@ -757,6 +798,9 @@ class EnStrings extends AppStrings {
 
   @override
   String get settingsSectionBluetooth => 'Bluetooth';
+
+  @override
+  String get settingsSectionApp => 'Application';
 
   @override
   String get settingsSectionDebug => 'Debug';

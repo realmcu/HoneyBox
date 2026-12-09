@@ -13,9 +13,21 @@ import '../../theme/app_theme.dart';
 class AppDrawer extends StatelessWidget {
   const AppDrawer({super.key});
 
-  void _go(BuildContext context, String route) {
+  /// 跳到二级页面。
+  ///
+  /// [reopenDrawerOnReturn] 为真时，从那个页面返回后**重新展开边栏** —— 资源包这类
+  /// "边栏的下一级"页面，退回来应该回到边栏，而不是停在一个空白主页。
+  Future<void> _go(
+    BuildContext context,
+    String route, {
+    bool reopenDrawerOnReturn = false,
+  }) async {
+    final scaffold = Scaffold.of(context);
     Navigator.pop(context); // close the drawer first
-    Navigator.pushNamed(context, route);
+    await Navigator.pushNamed(context, route);
+    if (reopenDrawerOnReturn && scaffold.mounted) {
+      scaffold.openDrawer();
+    }
   }
 
   @override
@@ -42,6 +54,21 @@ class AppDrawer extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: 8),
               children: [
+                // 设备类型（Demo / Xpy）决定后面走哪条蓝牙协议栈，选错只表现为
+                // "每条命令都没反应"，所以放在抽屉里、连接前后都能改。
+                _DrawerItem(
+                  icon: Icons.devices_other,
+                  label: strings.drawerDeviceSettings,
+                  onTap: () => _go(context, '/device-settings'),
+                ),
+                // eBadge 的大资源（字体 + demo 素材）按需下载，入口放在这里，
+                // 连接前后都能进。
+                _DrawerItem(
+                  icon: Icons.cloud_download_outlined,
+                  label: strings.drawerResourcePack,
+                  onTap: () => _go(context, '/ebadge-assets',
+                      reopenDrawerOnReturn: true),
+                ),
                 _DrawerItem(
                   icon: Icons.memory,
                   label: strings.drawerChipConfig,

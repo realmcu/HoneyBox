@@ -204,6 +204,7 @@ class MainActivity : FlutterActivity() {
                 "getVideoThumbnail" -> handleThumbnail(call, result)
                 "previewFrames" -> handlePreviewFrames(call, result)
                 "convertVideo" -> handleConvertVideo(call, result)
+                "convertVideoMjpeg" -> handleConvertVideoMjpeg(call, result)
                 "encodeScroll" -> handleEncodeScroll(call, result)
                 "encodeFrames" -> handleEncodeFrames(call, result)
                 "decodeCvid" -> handleDecodeCvid(call, result)
@@ -499,6 +500,8 @@ class MainActivity : FlutterActivity() {
         val keyint = call.argument<Int>("keyint") ?: 0
         val cropMode = call.argument<String>("cropMode") ?: "cover"
         val maxFrames = call.argument<Int>("maxFrames") ?: 300
+        // xpy eBadge 的圆屏：把最终合成帧的四角涂黑（只在这一条转换链上生效）。
+        val roundMask = call.argument<Boolean>("roundMask") ?: false
         // bgColor arrives as an int64 (ARGB > 0x7FFFFFFF), so read via Number.
         val bgColor = (call.argument<Number>("bgColor"))?.toInt() ?: 0xFF000000.toInt()
         val cropMap = call.argument<Map<String, Any?>>("crop")
@@ -520,7 +523,7 @@ class MainActivity : FlutterActivity() {
             try {
                 val res = converter.convert(
                     path, width, height, fps, quality, refine, strips, skipThresh, keyint,
-                    cropMode, crop, maxFrames, bgColor, cancel,
+                    cropMode, crop, maxFrames, bgColor, roundMask, cancel,
                 ) { done, total ->
                     mainHandler.post {
                         channel?.invokeMethod("onProgress", mapOf("done" to done, "total" to total))
@@ -534,6 +537,74 @@ class MainActivity : FlutterActivity() {
                             "height" to res.height,
                             "frameCount" to res.frameCount,
                             "fps" to res.fps,
+                        ),
+                    )
+                }
+            } catch (e: VideoConverter.Cancelled) {
+                mainHandler.post { result.error("cancelled", "已取消", null) }
+            } catch (e: Exception) {
+                mainHandler.post { result.error("convert_failed", e.message ?: "视频转换失败", null) }
+            }
+        }
+    }
+
+    /**
+     * MJPEG 变体：帧是 YUV420 baseline JPEG，AVI 逐帧 8 字节对齐 —— 与设计工具
+     * `tools/video-converter-ts` 的 `-vcodec mjpeg -pix_fmt yuvj420p` 对齐。
+     * 参数比 Cinepak 那条少：MJPEG 没有 refine/strips/skipThresh/keyint 这些
+     * Cinepak 专用旋钮。
+     */
+    private fun handleConvertVideoMjpeg(call: MethodCall, result: MethodChannel.Result) {
+        val path = call.argument<String>("path")
+        if (path == null) {
+            result.error("bad_args", "path required", null)
+            return
+        }
+        val width = call.argument<Int>("width") ?: 368
+        val height = call.argument<Int>("height") ?: 368
+        val fps = call.argument<Int>("fps") ?: 10
+        val quality = call.argument<Int>("quality") ?: 80
+        val cropMode = call.argument<String>("cropMode") ?: "cover"
+        val maxFrames = call.argument<Int>("maxFrames") ?: 300
+        val roundMask = call.argument<Boolean>("roundMask") ?: false
+        val bgColor = (call.argument<Number>("bgColor"))?.toInt() ?: 0xFF000000.toInt()
+        val cropMap = call.argument<Map<String, Any?>>("crop")
+        val crop = if (cropMap != null) {
+            doubleArrayOf(
+                (cropMap["nx"] as? Number)?.toDouble() ?: 0.0,
+                (cropMap["ny"] as? Number)?.toDouble() ?: 0.0,
+                (cropMap["nw"] as? Number)?.toDouble() ?: 0.0,
+                (cropMap["nh"] as? Number)?.toDouble() ?: 0.0,
+            )
+        } else {
+            null
+        }
+
+        val cancel = AtomicBoolean(false)
+        convertCancel = cancel
+        val channel = converterChannel
+        converterExecutor.execute {
+            try {
+                val res = converter.convertMjpeg(
+                    path, width, height, fps, quality, cropMode, crop, maxFrames,
+                    bgColor, roundMask, cancel,
+                ) { done, total ->
+                    mainHandler.post {
+                        channel?.invokeMethod("onProgress", mapOf("done" to done, "total" to total))
+                    }
+                }
+                mainHandler.post {
+                    result.success(
+                        mapOf(
+                            "avi" to res.avi,
+                            "width" to res.width,
+                            "height" to res.height,
+                            "frameCount" to res.frameCount,
+                            "fps" to res.fps,
+                            // 首帧 JPEG 供页面预览 —— 设备解的是 MJPEG，App 里没有
+                            // 解码器，所以预览必须由编码侧顺手给出来。
+                            "preview" to res.preview,
+                            "previews" to res.previews,
                         ),
                     )
                 }

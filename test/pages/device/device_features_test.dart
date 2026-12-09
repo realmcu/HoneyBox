@@ -23,11 +23,30 @@ void main() {
       expect(routes, isNot(contains('/ebadge-debug')));
     });
 
-    // 需求本身:Mi 目前只有协议调试。
-    test('Mi 只列协议调试', () {
+    // 需求本身:Xpy 的卡片按设备端命令族划分,其中「传文件」再按固件的 7 种功能包
+    // (0x80–0x86)各开一页 —— 因为设备的收包校验是逐槽比对的,一种包一页才不会
+    // 选错组合。
+    test('Xpy 列出 5 个命令族页 + 7 个传文件页', () {
       final routes =
-          deviceFeaturesFor(DeviceType.mi).map((f) => f.route).toList();
-      expect(routes, ['/ebadge-debug']);
+          deviceFeaturesFor(DeviceType.xpy).map((f) => f.route).toList();
+      expect(routes, [
+        '/ebadge-bind',
+        '/ebadge-xfer-still',
+        '/ebadge-xfer-video',
+        '/ebadge-xfer-star',
+        '/ebadge-xfer-text-solid',
+        '/ebadge-xfer-text-image',
+        '/ebadge-xfer-tear',
+        '/ebadge-xfer-pet',
+        '/ebadge-stream',
+        '/ebadge-ota',
+        '/ebadge-info',
+        '/ebadge-raw',
+      ]);
+      // 总览页不再是卡片(只有路由),不该出现在目录里。
+      expect(routes, isNot(contains('/ebadge-debug')));
+      // 旧的「一页通用传文件」入口必须消失,否则两条路都能发同一种包。
+      expect(routes, isNot(contains('/ebadge-xfer')));
     });
 
     // 两张清单加起来必须正好是全部目录 —— 有卡片谁都不给就等于从界面上消失了,
@@ -40,12 +59,18 @@ void main() {
       expect(reachable, kDeviceFeatures.map((f) => f.route).toSet());
     });
 
-    // 协议调试是这条需求的由头:D它的路由必须在两类之间真的被分开了。
-    test('协议调试只对 Mi 可见', () {
-      final debug =
-          kDeviceFeatures.firstWhere((f) => f.route == '/ebadge-debug');
-      expect(debug.showsFor(DeviceType.mi), isTrue);
-      expect(debug.showsFor(DeviceType.demo), isFalse);
+    // Xpy 的六张卡与 Demo 的业务卡必须真的分成两组 —— 混着给就是"点进去设备
+    // 不认这条命令"的那类 bug。
+    test('所有协议功能页只对 Xpy 可见', () {
+      final miRoutes = deviceFeaturesFor(DeviceType.xpy).map((f) => f.route);
+      for (final r in miRoutes) {
+        expect(r.startsWith('/ebadge-'), isTrue, reason: r);
+        final f = kDeviceFeatures.firstWhere((e) => e.route == r);
+        expect(f.showsFor(DeviceType.demo), isFalse, reason: r);
+      }
+      for (final r in deviceFeaturesFor(DeviceType.demo).map((f) => f.route)) {
+        expect(r.startsWith('/ebadge-'), isFalse, reason: r);
+      }
     });
   });
 
@@ -84,15 +109,18 @@ void main() {
     test('认不出的名字退回 Demo', () {
       expect(DeviceType.byName(null), DeviceType.demo);
       expect(DeviceType.byName(''), DeviceType.demo);
-      expect(DeviceType.byName('mi'), DeviceType.mi);
-      expect(DeviceType.byName('Mi'), DeviceType.demo,
+      expect(DeviceType.byName('xpy'), DeviceType.xpy);
+      // 脱敏前存下的 `mi` 仍认作 xpy —— 否则升级一次 App，已绑定的设备会
+      // 悄悄退回 Demo。
+      expect(DeviceType.byName('mi'), DeviceType.xpy, reason: 'legacy 名称');
+      expect(DeviceType.byName('Xpy'), DeviceType.demo,
           reason: '认的是 name,不是 label');
     });
 
     test('两类都在,标签就是界面上显示的那两个字', () {
-      expect(DeviceType.values.map((t) => t.name), ['demo', 'mi']);
+      expect(DeviceType.values.map((t) => t.name), ['demo', 'xpy']);
       expect(DeviceType.demo.label, 'Demo');
-      expect(DeviceType.mi.label, 'Mi');
+      expect(DeviceType.xpy.label, 'Xpy');
     });
   });
 }

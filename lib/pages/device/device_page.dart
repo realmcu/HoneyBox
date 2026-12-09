@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/ble_provider.dart';
+import '../../providers/ebadge_session_provider.dart';
+import '../../providers/device_type_provider.dart';
 import '../../services/device_type_store.dart';
+import '../../services/ebadge_bind.dart';
+import '../../services/ebadge_session.dart';
 import '../../i18n/app_strings.dart';
 import '../../theme/app_theme.dart';
 import '../shared/app_drawer.dart';
@@ -28,13 +32,9 @@ class _DevicePageState extends ConsumerState<DevicePage>
   late AnimationController _fadeController;
   late Animation<double> _fadeAnimation;
 
-  /// 当前设备类型。**先用默认值把界面画出来**,读盘回来再刷一次 —— 绑定记忆在
-  /// 文件里,而文件是异步读的,等它读完再出第一帧只会让连接后空着一下。
-  ///
-  /// 这个字段也是「类型已经被决定过」的标志:读盘回来之前用户手快切了类型的话,
-  /// 迟到的读盘结果不能把它盖回去(见 [_loadDeviceType])。
-  DeviceType _type = DeviceType.demo;
-  bool _typeResolved = false;
+  /// Xpy 设备的协议会话。连上就把链路挂起来并登录 —— 设备的 3 秒认证窗口从
+  /// GAP 连接起算，等用户点进某个功能页再登录就来不及了（链路会先被断开）。
+  EBadgeSession? _session;
 
   @override
   void initState() {
@@ -48,42 +48,77 @@ class _DevicePageState extends ConsumerState<DevicePage>
       curve: Curves.easeOut,
     );
     _fadeController.forward();
-    _loadDeviceType();
+    _ensureDeviceType();
   }
 
   @override
   void dispose() {
+    _session?.removeListener(_onSessionChanged);
     _fadeController.dispose();
     super.dispose();
   }
 
-  /// 把上次给这台设备选的类型取回来。没绑过就是 [DeviceType.demo]。
+  /// 把这台设备的类型读进全局状态（设置页与设备页共用同一份）。
   ///
-  /// 读盘失败/拿不到目录时 [DeviceTypeBindingStore] 自己兜默认值,这里不必再兜。
-  Future<void> _loadDeviceType() async {
-    var type = DeviceType.demo;
-    try {
-      type = await DeviceTypeBindingStore.typeFor(widget.deviceId);
-    } catch (_) {
-      // 绑定记忆是便利而不是前提:读不出来就按默认类型列卡片。
+  /// 读到 xpy 就顺手把协议链路挂起来 —— 设备的认证窗口只有 3 秒，等到用户点开
+  /// 某张卡再登录就来不及了。
+  Future<void> _ensureDeviceType() async {
+    await ref.read(deviceTypesProvider.notifier).ensureLoaded(widget.deviceId);
+    if (!mounted) return;
+    if (ref.read(deviceTypesProvider)[widget.deviceId] == DeviceType.xpy) {
+      _attachProtocol();
     }
-    // 用户在读盘期间已经自己切过了 —— 以他切的为准,不要把旧记忆盖回来。
-    if (!mounted || _typeResolved) return;
-    setState(() {
-      _type = type;
-      _typeResolved = true;
-    });
   }
 
-  /// 切到另一种设备类型,并**立刻**记到这台设备名下(下次连它就是这一类)。
+  /// 挂载 eBadge 协议链路并**立刻登录**（未绑定时自动绑定一次）。
+  ///
+  /// 为什么在这里而不是功能页里：设备的认证窗口只有 3 秒，而用户从「连上」到
+  /// 「点开某张卡」通常远超 3 秒。功能页里的 ensureAttached 是兜底，这里才是
+  /// 真正不丢链路的那一次。
+  void _attachProtocol() {
+    final session = ref.read(eBadgeSessionProvider(EBadgeSessionArgs(
+      deviceId: widget.deviceId,
+      deviceName: widget.deviceName,
+    )));
+    if (!identical(_session, session)) {
+      _session?.removeListener(_onSessionChanged);
+      session.addListener(_onSessionChanged);
+      _session = session;
+    }
+    // **不能因为 `_session != null` 就直接 return**：会话对象是按设备常驻的，
+    // 第二次连接拿到的还是同一个实例。早退就意味着这次连接既不重新订阅、也不发
+    // F4，设备 3 秒认证窗口一到就断链。ensureAttached 内部会判断"这条 ACL 还在
+    // 不在"，重连时自己重走完整流程。
+    session.ensureAttached(autoBind: true);
+  }
+
+  void _onSessionChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 这台设备当前的类型。没读过 / 读不出来时按默认 Demo。
+  DeviceType get _currentType =>
+      ref.read(deviceTypesProvider)[widget.deviceId] ?? DeviceType.demo;
+
+  /// 切到另一种设备类型。写进全局状态后，设置页和本页立刻一致；落盘是
+  /// [DeviceTypesNotifier.set] 的事。
   void _setDeviceType(DeviceType type) {
-    if (type == _type && _typeResolved) return;
-    setState(() {
-      _type = type;
-      _typeResolved = true;
-    });
-    // 不 await:存盘是尽力而为的,界面上类型已经切好了,不该为一次文件写卡住。
-    DeviceTypeBindingStore.bind(widget.deviceId, type);
+    ref.read(deviceTypesProvider.notifier).set(widget.deviceId, type);
+    if (type == DeviceType.xpy) _attachProtocol();
+  }
+
+  /// 顶栏那行协议状态。未登录必须能一眼看到 —— 否则用户只会看到"点了没反应"。
+  String _protocolStateText() {
+    final s = _session;
+    if (s == null || s.attaching) return '协议：连接中…';
+    if (!s.attached) return '协议：未挂载';
+    return switch (s.bind.state) {
+      EBadgeBindState.authed => '协议：已登录',
+      EBadgeBindState.working => '协议：登录中…',
+      EBadgeBindState.unbound => '协议：未绑定',
+      EBadgeBindState.failed => '协议：登录失败',
+      EBadgeBindState.unknown => '协议：未登录',
+    };
   }
 
   /// 点顶部设备栏 —— 弹类型选择。
@@ -91,7 +126,7 @@ class _DevicePageState extends ConsumerState<DevicePage>
     final picked = await showModalBottomSheet<DeviceType>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => _DeviceTypeSheet(selected: _type),
+      builder: (ctx) => _DeviceTypeSheet(selected: _currentType),
     );
     if (picked == null) return;
     _setDeviceType(picked);
@@ -121,7 +156,14 @@ class _DevicePageState extends ConsumerState<DevicePage>
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final features = deviceFeaturesFor(_type);
+    // 订阅全局类型表：设置页（抽屉里的「设备设置」）一改，这里立刻重排卡片。
+    // 顺带把「改成 Xpy」这条路径接上协议链路 —— 设置页只写状态，不知道会话的存在。
+    ref.listen<Map<String, DeviceType>>(deviceTypesProvider, (prev, next) {
+      if (next[widget.deviceId] == DeviceType.xpy) _attachProtocol();
+    });
+    ref.watch(deviceTypesProvider);
+    final DeviceType type = _currentType;
+    final features = deviceFeaturesFor(type);
     final canPop = ModalRoute.of(context)?.canPop ?? false;
 
     return Scaffold(
@@ -185,7 +227,7 @@ class _DevicePageState extends ConsumerState<DevicePage>
                                     children: [
                                       Flexible(
                                         child: Text(
-                                          _type.label,
+                                          type.label,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: tt.titleSmall
@@ -206,6 +248,25 @@ class _DevicePageState extends ConsumerState<DevicePage>
                                     style: tt.bodySmall
                                         ?.copyWith(color: cs.outline),
                                   ),
+                                  if (type == DeviceType.xpy)
+                                    // 这一行也是**重试入口**：挂载/登录失败时点一下重新
+                                    // 走一遍 ensureAttached（登录有 5 s 超时，不会又卡住）。
+                                    GestureDetector(
+                                      onTap: () {
+                                        if (_session?.authed == true) return;
+                                        _attachProtocol();
+                                      },
+                                      child: Text(
+                                        _protocolStateText(),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: tt.labelSmall?.copyWith(
+                                          color: _session?.authed == true
+                                              ? cs.primary
+                                              : cs.error,
+                                        ),
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),

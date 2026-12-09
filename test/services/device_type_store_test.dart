@@ -11,7 +11,7 @@ void main() {
         '11:22:33:44:55:66': 'demo',
       });
       expect(map, {
-        'AA:BB:CC:DD:EE:FF': DeviceType.mi,
+        'AA:BB:CC:DD:EE:FF': DeviceType.xpy,
         '11:22:33:44:55:66': DeviceType.demo,
       });
     });
@@ -24,7 +24,7 @@ void main() {
         'AA:BB:CC:DD:EE:FF': 'mi',
         '11:22:33:44:55:66': 'watch', // 没有这个类型
       });
-      expect(map, {'AA:BB:CC:DD:EE:FF': DeviceType.mi});
+      expect(map, {'AA:BB:CC:DD:EE:FF': DeviceType.xpy});
     });
 
     // 空键会让所有「没有 id」的设备并成同一条记录 —— 一台机器切了类型,另一台
@@ -51,14 +51,14 @@ void main() {
     // 存的是类型名而不是序号 —— 序号会随枚举增删悄悄错位。
     test('存的是名字', () {
       expect(
-        encodeDeviceTypeBindings(const {'AA:BB:CC:DD:EE:FF': DeviceType.mi}),
-        {'AA:BB:CC:DD:EE:FF': 'mi'},
+        encodeDeviceTypeBindings(const {'AA:BB:CC:DD:EE:FF': DeviceType.xpy}),
+        {'AA:BB:CC:DD:EE:FF': 'xpy'},
       );
     });
 
     test('存读一轮不丢', () {
       const original = {
-        'AA:BB:CC:DD:EE:FF': DeviceType.mi,
+        'AA:BB:CC:DD:EE:FF': DeviceType.xpy,
         '11:22:33:44:55:66': DeviceType.demo,
       };
       expect(decodeDeviceTypeBindings(encodeDeviceTypeBindings(original)),

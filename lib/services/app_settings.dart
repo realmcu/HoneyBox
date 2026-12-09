@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../i18n/app_language.dart';
+import 'device_type_store.dart';
 
 /// App-wide user preferences (persisted to a small JSON file in the app support
 /// directory). Currently: local-cache size cap and the eBadge debug-mode
@@ -22,27 +23,47 @@ class AppSettings {
   /// UI language: `system` follows the device locale.
   final AppLanguage language;
 
+  /// 「不再提醒下载资源包」记下的 **App 版本**。
+  ///
+  /// 语义按版本：只在记下的这个 App 版本里不再提醒；App 升级后第一次进来还会提醒
+  /// 一次（资源包该不该更新，新版本才能判断）。
+  final String assetPromptMutedApp;
+
+  /// 默认设备类型（Demo / Xpy）。
+  ///
+  /// 只在**这台设备还没被单独选过类型**时生效：真正接线的是按 MAC 的记忆
+  /// （`DeviceTypeBindingStore`），这里管"第一次连一台新机器该按哪一类走"。
+  final DeviceType deviceType;
+
   const AppSettings({
     this.cacheLimitMB = kDefaultCacheLimitMB,
     this.debugMode = false,
     this.language = AppLanguage.system,
+    this.deviceType = DeviceType.demo,
+    this.assetPromptMutedApp = '',
   });
 
   AppSettings copyWith({
     int? cacheLimitMB,
     bool? debugMode,
     AppLanguage? language,
+    DeviceType? deviceType,
+    String? assetPromptMutedApp,
   }) =>
       AppSettings(
         cacheLimitMB: cacheLimitMB ?? this.cacheLimitMB,
         debugMode: debugMode ?? this.debugMode,
         language: language ?? this.language,
+        deviceType: deviceType ?? this.deviceType,
+        assetPromptMutedApp: assetPromptMutedApp ?? this.assetPromptMutedApp,
       );
 
   Map<String, dynamic> toJson() => {
         'cacheLimitMB': cacheLimitMB,
         'debugMode': debugMode,
         'language': language.tag,
+        'deviceType': deviceType.name,
+        'assetPromptMutedApp': assetPromptMutedApp,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
@@ -51,6 +72,11 @@ class AppSettings {
                 .clamp(kMinCacheLimitMB, kMaxCacheLimitMB),
         debugMode: json['debugMode'] as bool? ?? false,
         language: appLanguageFromTag(json['language'] as String?),
+        // 认不出的名字退回 Demo —— 旧版本存下的文件里没有这个键。
+        deviceType: DeviceType.byName(json['deviceType'] as String?),
+        assetPromptMutedApp: json['assetPromptMutedApp'] is String
+            ? json['assetPromptMutedApp'] as String
+            : '',
       );
 }
 
@@ -107,6 +133,20 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
   void setLanguage(AppLanguage value) {
     if (value == state.language) return;
     state = state.copyWith(language: value);
+    _save();
+  }
+
+  /// 设置默认设备类型（新连接的设备用它，除非这台设备已经单独选过）。
+  void setDeviceType(DeviceType type) {
+    if (type == state.deviceType) return;
+    state = state.copyWith(deviceType: type);
+    _save();
+  }
+
+  /// 「不再提醒下载资源包」—— 记下当前 App 版本；升级后会重新提醒一次。
+  void muteAssetPromptFor(String appVersion) {
+    if (state.assetPromptMutedApp == appVersion) return;
+    state = state.copyWith(assetPromptMutedApp: appVersion);
     _save();
   }
 

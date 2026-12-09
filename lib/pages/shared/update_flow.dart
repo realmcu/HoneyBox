@@ -248,8 +248,17 @@ Future<UpdateSource?> _pickSource(BuildContext context) {
       final cs = Theme.of(dctx).colorScheme;
       final strings = AppStrings.of(dctx);
       return AlertDialog(
-        title: Text(strings.updatePickTitle),
-        content: Text(strings.updatePickBody),
+        // 标题居中，下面的两源状态行紧贴按钮上方。
+        title: Text(strings.updatePickTitle, textAlign: TextAlign.center),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(strings.updatePickBody),
+            const SizedBox(height: 14),
+            // 弹窗一出来就并发探测两个源：右侧转圈 → 圆底绿勾/红叉 + 延迟。
+            const _SourceStatusRow(),
+          ],
+        ),
         actionsOverflowDirection: VerticalDirection.down,
         actions: [
           Column(
@@ -284,6 +293,167 @@ Future<UpdateSource?> _pickSource(BuildContext context) {
       );
     },
   );
+}
+
+/// 延迟文字：1 秒以上换单位，避免 `12345ms` 这种长串把状态行撑开；
+/// 十秒以上不再带小数（`12s` 而不是 `12.3s`）。
+String formatLatency(int ms) {
+  if (ms < 1000) return '${ms}ms';
+  final s = ms / 1000;
+  return s >= 10 ? '${s.round()}s' : '${s.toStringAsFixed(1)}s';
+}
+
+/// 两个源的**可达性探测**：弹窗一出现就并发请求各自的 release 接口，用实际
+/// 往返时间给出结论。
+///
+/// 判定口径：**拿到任何 HTTP 响应**都算"可达"（包括 GitHub 未认证接口的 403
+/// 限流 —— 那条路径是通的，只是配额用完了）；只有超时/连接错误才算不可达。
+class _SourceStatusRow extends StatefulWidget {
+  const _SourceStatusRow();
+
+  @override
+  State<_SourceStatusRow> createState() => _SourceStatusRowState();
+}
+
+class _SourceStatusRowState extends State<_SourceStatusRow> {
+  /// null = 探测中；-1 = 不可达；其它 = 延迟毫秒。
+  final Map<UpdateSource, int?> _status = {
+    UpdateSource.github: null,
+    UpdateSource.gitee: null,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    for (final s in UpdateSource.values) {
+      _probe(s);
+    }
+  }
+
+  Future<void> _probe(UpdateSource source) async {
+    final started = DateTime.now();
+    var ms = -1;
+    try {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 6);
+      try {
+        final req = await client
+            .getUrl(Uri.parse(UpdateService.latestReleaseApi(source)))
+            .timeout(const Duration(seconds: 6));
+        req.headers.set(HttpHeaders.userAgentHeader, 'HoneyBox');
+        final res = await req.close().timeout(const Duration(seconds: 6));
+        await res.drain<void>().timeout(const Duration(seconds: 6));
+        ms = DateTime.now().difference(started).inMilliseconds;
+      } finally {
+        client.close(force: true);
+      }
+    } catch (_) {
+      ms = -1;
+    }
+    if (!mounted) return;
+    setState(() => _status[source] = ms);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    // 两半各占一半宽度：以前用 spaceEvenly + 自适应内容，Gitee 那一侧遇到
+    // 「测试中…」「不可达」这类较长文字就会顶出对话框右边（黄黑条纹）。
+    return Row(
+      children: [
+        for (final s in UpdateSource.values) ...[
+          if (s != UpdateSource.values.first) const SizedBox(width: 8),
+          Expanded(
+            child: _item(s, tt,
+                name: s == UpdateSource.github ? 'GitHub' : 'Gitee'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _item(UpdateSource source, TextTheme tt, {required String name}) {
+    final v = _status[source];
+    Widget dot;
+    String label;
+    Color bg;
+    Color fg;
+    if (v == null) {
+      dot = const SizedBox(
+        width: 16,
+        height: 16,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+      label = '测试中';
+      bg = const Color(0x14000000);
+      fg = const Color(0xFF5F6368);
+    } else if (v < 0) {
+      dot = _badge(Colors.red, Icons.close);
+      label = '不可达';
+      bg = const Color(0x1AEA4335);
+      fg = const Color(0xFFB3261E);
+    } else {
+      dot = _badge(Colors.green, Icons.check);
+      label = _formatLatency(v);
+      // 底色按延迟分档：越慢越暖，一眼能看出该选哪个源。
+      if (v < 300) {
+        bg = const Color(0x1A34A853);
+        fg = const Color(0xFF1E7B34);
+      } else if (v < 1000) {
+        bg = const Color(0x24F9AB00);
+        fg = const Color(0xFF8A6100);
+      } else {
+        bg = const Color(0x1AEA4335);
+        fg = const Color(0xFFB3261E);
+      }
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.max,
+      children: [
+        dot,
+        const SizedBox(width: 6),
+        // 名字可压缩，延迟块固定宽度靠右 —— 数字再大也不会把整行顶出去。
+        Flexible(
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: tt.bodySmall?.copyWith(fontSize: 12),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: fg,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 延迟文字：1 秒以上换单位，避免 `12345ms` 这种长串；十秒以上不再带小数。
+  static String _formatLatency(int ms) => formatLatency(ms);
+
+  Widget _badge(Color color, IconData icon) {
+    return Container(
+      width: 18,
+      height: 18,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      child: Icon(icon, size: 12, color: Colors.white),
+    );
+  }
 }
 
 /// Small centred spinner shown while the release API is queried.
