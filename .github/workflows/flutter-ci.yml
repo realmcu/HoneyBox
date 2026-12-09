@@ -339,6 +339,17 @@ jobs:
           name: honeybox-windows-release
           path: release-artifacts/windows/
 
+      # App 的更新流程会从 Release notes 里解析 `SHA-256:` 作为安装包的强校验值。
+      # 必须**显式**为 APK 声明：notes 里同时有资源包的 `sha256=`（EBADGE-ASSETS
+      # 行），旧版 App 取第一处匹配，会把资源包摘要当成 APK 摘要而校验失败。
+      - name: Compute APK digest
+        id: apk
+        run: |
+          set -euo pipefail
+          sha="$(sha256sum release-artifacts/HoneyBox.apk | cut -d' ' -f1)"
+          test -n "${sha}"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
       # 把字体 + demo 示例素材打成一个整包挂到同一个 Release 上。
       # 版本号只来自 assets/ebadge_pack_version.txt；资产名固定 ebadge-assets-pack.zip。
       - name: Pack eBadge asset bundle
@@ -353,6 +364,19 @@ jobs:
           test -n "$meta"
           echo "meta=$meta" >> "$GITHUB_OUTPUT"
 
+      # Windows 产物打成**一个** zip 再挂出去。
+      #
+      # 之前是 `files: release-artifacts/**`，GitHub 会把目录里的每个文件摊平成
+      # 独立资产：几十个 dll、一堆 `flutter_assets/` 里的示例图片/GIF/视频……
+      # 全成了 Release 页面上的散件，下载区根本没法看，demo 示例素材还因此被
+      # 单独"发布"了一遍。示例素材现在只放在资源包里（App 也不再内置），这里
+      # 一并只留三个资产：APK、Windows zip、资源包。
+      - name: Package Windows build
+        run: |
+          set -euo pipefail
+          (cd release-artifacts && zip -qr ../HoneyBox-windows-x64.zip windows)
+          ls -l HoneyBox-windows-x64.zip
+
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
@@ -364,13 +388,19 @@ jobs:
             Built from commit ${{ steps.release_ref.outputs.sha }}
 
             ### Downloads
-            - **Android release APK** - `honeybox-android-apk`
-            - **Windows x64** - `honeybox-windows-release`
-            - **eBadge asset pack** - `ebadge-assets-pack.zip`
+            - **Android release APK** - `HoneyBox.apk`
+            - **Windows x64** - `HoneyBox-windows-x64.zip`
+            - **eBadge asset pack** - `ebadge-assets-pack.zip`（字体与 demo 示例素材）
+
+            SHA-256: ${{ steps.apk.outputs.sha }}
 
             ${{ steps.pack.outputs.meta }}
+          # 只挂三个资产，别再摊平整个目录（见上面 Package Windows build）。
           files: |
-            release-artifacts/**
+            release-artifacts/HoneyBox.apk
+            HoneyBox-windows-x64.zip
+            release-artifacts/ebadge-assets-pack.zip
+            release-artifacts/ebadge-assets-pack.json
           prerelease: false
           generate_release_notes: true
 

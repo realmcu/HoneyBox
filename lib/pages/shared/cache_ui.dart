@@ -351,23 +351,25 @@ class CacheLoadButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: tooltip,
-      child: SizedBox(
-        width: 48,
-        height: 48,
-        child: OutlinedButton(
-          onPressed: onPressed,
-          style: OutlinedButton.styleFrom(
-            shape: const CircleBorder(),
-            padding: EdgeInsets.zero,
-            side: BorderSide(color: cs.outline),
-            foregroundColor: cs.primary,
-          ),
-          child: const Icon(Icons.history, size: 22),
+    final button = SizedBox(
+      width: 48,
+      height: 48,
+      child: OutlinedButton(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          shape: const CircleBorder(),
+          padding: EdgeInsets.zero,
+          side: BorderSide(color: cs.outline),
+          foregroundColor: cs.primary,
         ),
+        child: const Icon(Icons.history, size: 22),
       ),
     );
+    // `Tooltip` asserts when neither `message` nor `richMessage` is given ——
+    // 调用方不传 tooltip 时（demo 各页就是这样）整个页面会直接变成红屏。
+    final tip = tooltip;
+    if (tip == null || tip.isEmpty) return button;
+    return Tooltip(message: tip, child: button);
   }
 }
 

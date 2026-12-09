@@ -828,19 +828,22 @@ class _XferBodyState extends State<_XferBody> {
 
   /// 发送前预览。返回 null = 这一组合没有可画的东西。
   Widget? _buildPreview(ColorScheme cs, TextTheme tt) {
-    // 萌宠（0x86）：A/B 两段都选好时用专门的播放器 —— 默认 A 循环，点一下 B
-    // 播一遍再回到 A，左下角带播放/暂停，旁边有交换按钮。
+    // 萌宠（0x86）：专门的播放器 —— 默认 A 循环，点一下 B 播一遍再回到 A，
+    // 左下角带播放/暂停，下面有交换按钮。
+    //
+    // **A 选好就先出播放器**（B 可以还没选）：早退到下面那个通用分支的话，
+    // 视频会被塞进 `previewCircle` 里，看到的永远是个圆 —— 圆外纯黑开关自然
+    // 也就看不出任何变化。
     if (widget.spec.pkgType == EBadgePkgType.petVideo &&
-        _picked.length >= 2 &&
-        _picked[0] != null &&
-        _picked[1] != null) {
+        _picked.isNotEmpty &&
+        _picked[0] != null) {
       return _buildPetPreview(cs, tt);
     }
     // 动态视频：单段循环播放，矩形窗 + 左下角播放键。
     if (widget.spec.pkgType == EBadgePkgType.dynVideo &&
         _picked.isNotEmpty &&
         _picked[0] != null) {
-      return _VideoPlayer(a: _picked[0]!, b: null);
+      return _VideoPlayer(a: _picked[0]!, b: null, masked: _videoMask);
     }
 
     // 有画面就画画面（按 file_id 顺序取第一张）。
@@ -848,6 +851,9 @@ class _XferBodyState extends State<_XferBody> {
       final p = _picked[i];
       final jpeg = p?.preview;
       if (jpeg == null) continue;
+      // 视频一律走矩形的播放器窗，不要塞进圆形窗 —— 上面两个分支已经覆盖了
+      // 现有的视频包，这里只是给将来的组合留个兜底。
+      if (p!.isVideo) return _VideoPlayer(a: p, masked: _videoMask);
       return Column(
         children: [
           Center(
@@ -865,7 +871,7 @@ class _XferBodyState extends State<_XferBody> {
             padding: const EdgeInsets.only(top: 6),
             child: Text(
               'file_id=$i ${_v.slots[i].label}'
-              '${p!.isVideo ? ' · 编码后首帧（实际发的是 AVI）' : ' · 实际发送的 JPEG'}',
+              '${p.isVideo ? ' · 编码后首帧（实际发的是 AVI）' : ' · 实际发送的 JPEG'}',
               style: tt.bodySmall?.copyWith(color: const Color(0xFF5F6368)),
             ),
           ),
@@ -1002,25 +1008,29 @@ class _XferBodyState extends State<_XferBody> {
   }
 
   Widget _buildPetPreview(ColorScheme cs, TextTheme tt) {
+    final hasB = _picked.length >= 2 && _picked[1] != null;
     return Column(
       children: [
         Center(
           child: _VideoPlayer(
             a: _picked[0]!,
-            b: _picked[1]!,
+            b: hasB ? _picked[1] : null,
+            masked: _videoMask,
           ),
         ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _swapPetVideos,
-          icon: const Icon(Icons.swap_horiz, size: 18),
-          label: const Text('交换视频 A / B',
-              maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
-        ),
+        if (hasB) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _swapPetVideos,
+            icon: const Icon(Icons.swap_horiz, size: 18),
+            label: const Text('交换视频 A / B',
+                maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+          ),
+        ],
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text(
-            'A 循环；点画面播一遍 B。',
+            hasB ? 'A 循环；点画面播一遍 B。' : 'B 还没选：选好后点画面可以播一遍 B。',
             textAlign: TextAlign.center,
             style: tt.bodySmall?.copyWith(color: const Color(0xFF5F6368)),
           ),
@@ -1087,10 +1097,17 @@ class _XferBodyState extends State<_XferBody> {
 /// 播放的是编码侧顺手带回的抽样帧（`RoundMedia.previewFrames`）—— App 里没有
 /// AVI 解码器，这样预览与真正发出去的字节是同一份编码结果。
 class _VideoPlayer extends StatefulWidget {
-  const _VideoPlayer({required this.a, this.b});
+  const _VideoPlayer({required this.a, this.b, this.masked = false});
 
   final _Picked a;
   final _Picked? b;
+
+  /// 编码时是否把圆外涂黑（发出去的 AVI 里已经烘焙好）。
+  ///
+  /// 预览跟着它变：**开着 → 圆形窗口 + 黑底**（和圆屏上看到的一致）；关着 →
+  /// 矩形窗 + 灰底，四角的内容原样露出来。之前这个开关只影响编码结果、预览
+  /// 一直是同一个样子，等于没法确认自己选的对不对。
+  final bool masked;
 
   @override
   State<_VideoPlayer> createState() => _VideoPlayerState();
@@ -1174,15 +1191,32 @@ class _VideoPlayerState extends State<_VideoPlayer> {
                   width: w,
                   height: w * 3 / 4, // 矩形窗 4:3
                   child: ColoredBox(
-                    color: _kVideoPreviewBg,
+                    // 涂了圆遮罩就用黑底：圆外本来就是黑的，配灰底会露出一圈
+                    // 方形边界，看着像图层叠错了。
+                    color: widget.masked ? Colors.black : _kVideoPreviewBg,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
                         if (frame != null)
-                          Image.memory(
-                            frame,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
+                          Center(
+                            child: AspectRatio(
+                              aspectRatio: 1,
+                              child: widget.masked
+                                  // 帧本身已经涂黑，这里再裁成圆是为了让预览
+                                  // 只呈现圆屏内容（免得看到方框套黑角）。
+                                  ? ClipOval(
+                                      child: Image.memory(
+                                        frame,
+                                        fit: BoxFit.cover,
+                                        gaplessPlayback: true,
+                                      ),
+                                    )
+                                  : Image.memory(
+                                      frame,
+                                      fit: BoxFit.contain,
+                                      gaplessPlayback: true,
+                                    ),
+                            ),
                           ),
                         Positioned(
                           left: 6,

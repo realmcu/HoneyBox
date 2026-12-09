@@ -115,7 +115,7 @@ class UpdateService {
         hasUpdate: latest.isNotEmpty &&
             apkUrl.isNotEmpty &&
             _isNewer(latest, currentVersion),
-        apkSha256: _parseSha256(notes),
+        apkSha256: parseDeclaredSha256(notes),
       );
     } finally {
       client.close();
@@ -182,13 +182,25 @@ class UpdateService {
   static Future<String> _sha256OfFile(File file) async =>
       (await sha256.bind(file.openRead()).first).toString();
 
-  /// Extracts a declared SHA-256 (lower-case hex) from release [notes], if any.
-  /// Recognises forms like `sha256: <hex>`, `SHA-256 = <hex>`, or the keyword
-  /// followed by the 64-hex digest. Returns '' when none is present.
-  static String _parseSha256(String notes) {
+  /// Extracts the SHA-256 (lower-case hex) the release declares for **the APK**,
+  /// if any. Recognises forms like `sha256: <hex>`, `SHA-256 = <hex>`, or the
+  /// keyword followed by the 64-hex digest. Returns '' when none is present.
+  ///
+  /// Every `EBADGE-ASSETS:` line is skipped: that manifest carries the digest of
+  /// the **resource pack** (a different file). Matching it made every download
+  /// fail the integrity check with "安装包校验失败（SHA-256 不匹配）" — exactly
+  /// what v0.8.24's notes triggered, since the pack line was the only digest
+  /// they declared.
+  static String parseDeclaredSha256(String notes) {
+    final apkNotes = notes
+        .split('\n')
+        .where((line) => !line.trimLeft().toLowerCase().startsWith(
+              'ebadge-assets:',
+            ))
+        .join('\n');
     final m =
         RegExp(r'sha-?256[^0-9a-f]{0,10}([0-9a-f]{64})', caseSensitive: false)
-            .firstMatch(notes);
+            .firstMatch(apkNotes);
     return m == null ? '' : m.group(1)!.toLowerCase();
   }
 

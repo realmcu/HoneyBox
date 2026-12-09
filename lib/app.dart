@@ -30,6 +30,7 @@ import 'pages/watch/pages/watch_notification_page.dart';
 import 'pages/watch/pages/watch_health_page.dart';
 import 'pages/watch/pages/watch_factory_page.dart';
 import 'pages/watch/pages/watch_god_mode_page.dart';
+import 'pages/ota/demo_ota_page.dart';
 import 'pages/ota/watch_rtl87x3g_ota_page.dart';
 
 class HoneyBoxApp extends ConsumerStatefulWidget {
@@ -103,6 +104,11 @@ class _HoneyBoxAppState extends ConsumerState<HoneyBoxApp> {
                 deviceName: args?['deviceName'] ?? '',
                 deviceId: args?['deviceId'] ?? '',
               );
+              break;
+            // demo 的 OTA 先留空（占位页）。这张卡一直列在网格里，但路由
+            // 从来没注册过，点进来是 "Could not find a generator for route"。
+            case '/ota':
+              page = const DemoOtaPage();
               break;
             case '/ebadge-debug':
               // Xpy 的功能总览：六个功能页的入口（卡片已经能直达，这里只是

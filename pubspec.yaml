@@ -43,9 +43,8 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    # 字体不进 APK：它随「资源包」按需下载（见 tool/pack_assets.py 的 assets/pack/fonts）
+    # 字体和示例素材都不进 APK：它们随「资源包」按需下载（见 tool/pack_assets.py
+    # 的 assets/pack/fonts 与 assets/example）。仓库里仍有这两处源文件，只是不再
+    # 打包进安装包 —— 没装资源包时示例区留空并提示用户去下载。
     - assets/images/
     - assets/ota/
-    - assets/example/img/
-    - assets/example/gif/
-    - assets/example/video/

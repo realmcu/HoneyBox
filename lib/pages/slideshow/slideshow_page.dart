@@ -12,6 +12,7 @@ import '../../providers/transfer_provider.dart';
 import '../../services/converter.dart';
 import '../../services/raster.dart';
 import '../../services/resource_pack.dart';
+import '../../services/resource_pack_service.dart';
 import '../../services/l2_file_transfer.dart';
 import '../../services/file_cache.dart';
 import '../shared/cache_ui.dart';
@@ -158,6 +159,9 @@ class _SlideshowPageState extends ConsumerState<SlideshowPage> {
   Uint8List? _cacheBytes;
   bool get _cacheMode => _cacheEntry != null;
 
+  /// 示例素材（资源包里的 PNG）：路径 → 字节。空 = 没装资源包。
+  Map<String, Uint8List> _exampleBytes = const {};
+
   // Motion preview: cycles the framed snapshots at their real hold durations.
   _PlayState _play = _PlayState.stopped;
   int _previewIdx = 0;
@@ -172,6 +176,14 @@ class _SlideshowPageState extends ConsumerState<SlideshowPage> {
     // page's provider subscription — leaking a defunct listener that then
     // crashes on the next state write (markNeedsBuild on a defunct element).
     _transfer = ref.read(transferProgressProvider.notifier);
+    _loadExamples();
+  }
+
+  /// 示例素材来自「资源包」：没装就保持空表，界面上留空并给下载入口。
+  Future<void> _loadExamples() async {
+    final loaded = await ExampleAssets.load(ExampleAssets.images);
+    if (!mounted) return;
+    setState(() => _exampleBytes = loaded);
   }
 
   @override
@@ -259,9 +271,11 @@ class _SlideshowPageState extends ConsumerState<SlideshowPage> {
       return;
     }
     try {
-      final data = await rootBundle.load(assetPath);
-      final bytes =
-          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final bytes = _exampleBytes[assetPath] ??
+          await ResourcePackService.loadAsset(assetPath);
+      if (bytes == null) {
+        throw '资源包未下载（示例素材在资源包里）';
+      }
       final img = await decodeUiImage(bytes);
       if (!mounted) {
         img.dispose();
@@ -851,22 +865,17 @@ class _SlideshowPageState extends ConsumerState<SlideshowPage> {
   // slides (up to _maxSlides). Disabled while busy or once the cap is reached.
   Widget _buildExamples(ThemeData theme, ColorScheme cs) {
     final full = _slides.length >= _maxSlides;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('示例', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 8),
-        ExampleStrip(
-          count: ExampleAssets.images.length,
-          enabled: !_isBusy && !full,
-          thumbBuilder: (i) => Image.asset(
-            ExampleAssets.images[i],
-            fit: BoxFit.cover,
-            cacheWidth: 120,
-          ),
-          onTap: (i) => _addExampleImage(ExampleAssets.images[i]),
-        ),
-      ],
+    return ExampleStripSection(
+      paths: ExampleAssets.images
+          .where(_exampleBytes.containsKey)
+          .toList(growable: false),
+      enabled: !_isBusy && !full,
+      thumbBuilder: (path) => Image.memory(
+        _exampleBytes[path]!,
+        fit: BoxFit.cover,
+        cacheWidth: 120,
+      ),
+      onTap: _addExampleImage,
     );
   }
 
