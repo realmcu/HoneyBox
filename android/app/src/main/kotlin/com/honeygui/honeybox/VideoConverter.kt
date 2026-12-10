@@ -412,10 +412,14 @@ class VideoConverter {
         }
 
         if (roundMask) {
-            // INVERSE_EVEN_ODD over (square + circle) = everything outside the
-            // disc; painted black so the corners read as off-screen.
+            // EVEN_ODD over (square + circle) = the square **minus** the disc:
+            // 圆内数到两次穿越（偶数 → 不填），圆外在矩形内数到一次（奇数 → 填），
+            // 于是只有四个角被涂黑。
+            //
+            // 别改成 INVERSE_EVEN_ODD：那是"正常填充之外的区域"，而正常填充正好
+            // 就是四角 —— 反过来填就把圆内整块涂黑了，导出视频看起来就是纯黑。
             val mask = Path().apply {
-                fillType = Path.FillType.INVERSE_EVEN_ODD
+                fillType = Path.FillType.EVEN_ODD
                 addRect(0f, 0f, dstW.toFloat(), dstH.toFloat(), Path.Direction.CW)
                 addCircle(dstW / 2f, dstH / 2f, minOf(dstW, dstH) / 2f, Path.Direction.CW)
             }

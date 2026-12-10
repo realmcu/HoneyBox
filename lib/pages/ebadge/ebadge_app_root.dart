@@ -48,17 +48,27 @@ class _EBadgeAppRootState extends ConsumerState<EBadgeAppRoot> {
   /// 本地已装 → 什么都不做（更新提示交给资源包页）；未装 → 弹一次三选一：
   /// 现在下载 / 稍后 / 不再提醒。
   Future<void> _maybePromptAssets() async {
-    // 只对**当前 App 版本**静默：升级后第一次进来会再提醒一次。
-    final muted =
-        ref.read(appSettingsProvider).assetPromptMutedApp == AppInfo.version;
-    if (muted) return;
     final ResourcePackState local;
     try {
       local = await ResourcePackService.installed();
     } catch (_) {
       return;
     }
-    if (!mounted || local.installed) return;
+    if (!mounted) return;
+    if (local.installed) {
+      // 装好了就记一笔：万一用户之后把它删了，要靠这个标记把「不再提醒」作废。
+      ref.read(appSettingsProvider.notifier).markAssetPackSeen();
+      return;
+    }
+    final settings = ref.read(appSettingsProvider);
+    // 只对**当前 App 版本**静默：升级后第一次进来会再提醒一次。
+    //
+    // 例外：这台机器**装过**资源包，现在却没了（用户在资源包页删掉了）。那不是
+    // 「没兴趣」，是东西真没了 —— 字体和示例素材全都用不了，必须再提醒一次。
+    if (settings.assetPromptMutedApp == AppInfo.version &&
+        !settings.assetPackSeen) {
+      return;
+    }
 
     final choice = await showDialog<_AssetsPrompt>(
       context: context,
@@ -97,9 +107,18 @@ class _EBadgeAppRootState extends ConsumerState<EBadgeAppRoot> {
                     child: const Text('稍后'),
                   ),
                 ),
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(_AssetsPrompt.never),
-                  child: const Text('不再提醒'),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(_AssetsPrompt.never),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      backgroundColor: cs.surfaceContainerHighest,
+                      foregroundColor: cs.onSurface,
+                    ),
+                    child: const Text('不再提醒'),
+                  ),
                 ),
               ],
             ),

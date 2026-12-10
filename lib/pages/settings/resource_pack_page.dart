@@ -5,22 +5,24 @@
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../services/app_settings.dart';
 import '../../services/resource_pack_service.dart';
 import '../../services/update_service.dart' show UpdateSource;
 import '../../theme/app_theme.dart';
 
-class ResourcePackPage extends StatefulWidget {
+class ResourcePackPage extends ConsumerStatefulWidget {
   const ResourcePackPage({super.key, this.autoStart = false});
 
   /// 从"是否现在下载"弹窗点进来时自动开下。
   final bool autoStart;
 
   @override
-  State<ResourcePackPage> createState() => _ResourcePackPageState();
+  ConsumerState<ResourcePackPage> createState() => _ResourcePackPageState();
 }
 
-class _ResourcePackPageState extends State<ResourcePackPage> {
+class _ResourcePackPageState extends ConsumerState<ResourcePackPage> {
   UpdateSource _source = UpdateSource.github;
   ResourcePackState? _local;
   ResourcePackInfo? _remote;
@@ -104,6 +106,8 @@ class _ResourcePackPageState extends State<ResourcePackPage> {
         },
       );
       if (!mounted) return;
+      // 记一笔"装过"：删掉之后进 eBadge 要能再提醒一次下载（见 _maybePromptAssets）。
+      ref.read(appSettingsProvider.notifier).markAssetPackSeen();
       setState(() => _note = '已安装资源包 v$pack');
       await _refresh();
     } catch (e) {

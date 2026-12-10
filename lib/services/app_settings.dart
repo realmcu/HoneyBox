@@ -29,6 +29,13 @@ class AppSettings {
   /// 一次（资源包该不该更新，新版本才能判断）。
   final String assetPromptMutedApp;
 
+  /// 这台机器上**装过**资源包（装好后被打上，删掉也不清）。
+  ///
+  /// 用途只有一个：用户把已下载的资源包删了之后，「不再提醒」不该继续静默 ——
+  /// 东西是真没了，字体和示例素材全都用不了，必须再提醒一次。反过来，从没装过
+  /// 的人明确选了「不再提醒」，就别再烦他。
+  final bool assetPackSeen;
+
   /// 默认设备类型（Demo / Xpy）。
   ///
   /// 只在**这台设备还没被单独选过类型**时生效：真正接线的是按 MAC 的记忆
@@ -41,6 +48,7 @@ class AppSettings {
     this.language = AppLanguage.system,
     this.deviceType = DeviceType.demo,
     this.assetPromptMutedApp = '',
+    this.assetPackSeen = false,
   });
 
   AppSettings copyWith({
@@ -49,6 +57,7 @@ class AppSettings {
     AppLanguage? language,
     DeviceType? deviceType,
     String? assetPromptMutedApp,
+    bool? assetPackSeen,
   }) =>
       AppSettings(
         cacheLimitMB: cacheLimitMB ?? this.cacheLimitMB,
@@ -56,6 +65,7 @@ class AppSettings {
         language: language ?? this.language,
         deviceType: deviceType ?? this.deviceType,
         assetPromptMutedApp: assetPromptMutedApp ?? this.assetPromptMutedApp,
+        assetPackSeen: assetPackSeen ?? this.assetPackSeen,
       );
 
   Map<String, dynamic> toJson() => {
@@ -64,6 +74,7 @@ class AppSettings {
         'language': language.tag,
         'deviceType': deviceType.name,
         'assetPromptMutedApp': assetPromptMutedApp,
+        'assetPackSeen': assetPackSeen,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
@@ -77,6 +88,7 @@ class AppSettings {
         assetPromptMutedApp: json['assetPromptMutedApp'] is String
             ? json['assetPromptMutedApp'] as String
             : '',
+        assetPackSeen: json['assetPackSeen'] as bool? ?? false,
       );
 }
 
@@ -147,6 +159,14 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
   void muteAssetPromptFor(String appVersion) {
     if (state.assetPromptMutedApp == appVersion) return;
     state = state.copyWith(assetPromptMutedApp: appVersion);
+    _save();
+  }
+
+  /// 记下"这台机器装过资源包"。只置真、不清零 —— 用户删掉包之后还要靠它把
+  /// 「不再提醒」作废，重新弹一次下载提示。
+  void markAssetPackSeen() {
+    if (state.assetPackSeen) return;
+    state = state.copyWith(assetPackSeen: true);
     _save();
   }
 
