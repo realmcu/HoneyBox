@@ -51,6 +51,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -66,14 +67,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.map1.i18n.DashboardI18n
 import com.example.map1.i18n.LanguagePreference
 import com.example.map1.i18n.LocalAppStrings
 import com.example.map1.i18n.appStrings
 import com.example.map1.navi.NaviActivity
+import com.example.map1.navi.NaviBleTransport
+import com.example.map1.navi.NaviFallbackTransport
 import com.example.map1.navi.NaviFramePreview
+import com.example.map1.navi.NaviLinkPreference
 import com.example.map1.navi.NaviPerfStats
 import com.example.map1.navi.NaviProjectionActivity
+import com.example.map1.navi.NaviSppTransport
+import com.example.map1.navi.NaviTransport
 import com.example.map1.search.Place
 import com.example.map1.search.searchPlaces
 import com.example.map1.ui.theme.Map1Theme
@@ -218,17 +227,94 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
     val snackbarHostState = remember { SnackbarHostState() }
     val vehicleWifiState by VehicleWifiManager.state.collectAsState()
     val vehicleBleState by VehicleBleManager.state.collectAsState()
+    // 经典蓝牙（BT-only 手机）入口：没有 BLE 状态，地址来自「添加设备 → 经典」页，
+    // 有它就用 SPP-only 传输投屏。返回本页时刷新一次（那个页面刚写进 prefs）。
+    var classicMeterAddress by remember { mutableStateOf(ClassicMeterStore.address(context)) }
+    // Link state of the classic meter: false = configured/waiting, true = the last
+    // open attempt failed (meter off, pairing abandoned…). Keeps the status line
+    // from claiming a meter that is not there.
+    var classicLinkFailed by remember { mutableStateOf(false) }
+    // Live SPP link state, so a meter that has been powered off does not keep
+    // showing as if it were still there.
+    val classicLinkUp by ClassicLink.up.collectAsState()
+    var classicWasUp by remember { mutableStateOf(false) }
+    LaunchedEffect(classicLinkUp) {
+        if (classicLinkUp) {
+            classicWasUp = true
+            classicLinkFailed = false
+        }
+    }
+    LaunchedEffect(classicMeterAddress) { classicWasUp = false }
+    // Bumped every time the dashboard comes back to the foreground. Re-selecting
+    // the *same* meter leaves classicMeterAddress unchanged, so without this the
+    // connect effect would not re-run and the meter never gets a page.
+    var classicReconnectNonce by remember { mutableStateOf(0) }
+    val homeLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(homeLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                classicMeterAddress = ClassicMeterStore.address(context)
+                classicReconnectNonce++
+            }
+        }
+        homeLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { homeLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     // BLE 投屏发送器实例
-    var bleSender by remember { mutableStateOf<NaviBleFrameSender?>(null) }
-    val bleProjecting = bleSender?.state == NaviBleFrameSender.State.SENDING ||
-        bleSender?.state == NaviBleFrameSender.State.OPENING
+    var bleSender by remember { mutableStateOf<NaviFrameSender?>(null) }
+    val bleProjecting = bleSender?.state == NaviFrameSender.State.SENDING ||
+        bleSender?.state == NaviFrameSender.State.OPENING
     // 复用同一个 sender：既避免重复绑定 onNaviNotify，也让握手结果（设备宽高/FPS）
     // 在连接后查询一次就能被「开始投屏」直接沿用。
-    fun ensureBleSender(): NaviBleFrameSender {
+    // 连接/投屏失败的原因，弹窗展示。声明在 ensureBleSender 之前，sender 的
+    // onStatus 才能把它当"经典链路断了"的快速通道。
+    var connectFailure by remember { mutableStateOf<String?>(null) }
+
+    fun ensureBleSender(): NaviFrameSender {
         bleSender?.let { return it }
-        val sender = NaviBleFrameSender(
+
+        // 投屏走哪条无线链路，取决于设备是从哪个页面连进来的：
+        //   * 经典页选中的仪表 → 只走 BR/EDR（SPP），不再回退 BLE；
+        //   * BLE 页/二维码连上的仪表 → 只走 GATT。
+        // 两种载体彻底分开，方便对照实测效果（也避免 fallback 把速度混在一起）。
+        val meterConfig = when (val st = vehicleBleState) {
+            is VehicleBleManager.State.NaviReady -> st.config
+            is VehicleBleManager.State.Connected -> st.config
+            is VehicleBleManager.State.Connecting -> st.config
+            is VehicleBleManager.State.Disconnected -> st.config
+            else -> null
+        }
+        val classicSelected = classicMeterAddress != null
+        val meterAddress = meterConfig?.address ?: classicMeterAddress
+        if (!classicSelected && NaviLinkPreference.preferSpp && meterAddress.isNullOrBlank()) {
+            android.util.Log.i("NaviSpp", "no meter address yet, this session stays on BLE")
+        }
+        val transport: NaviTransport = if (classicSelected && !classicMeterAddress.isNullOrBlank()) {
+            android.util.Log.i("NaviSpp", "classic tab selection -> SPP only ($classicMeterAddress)")
+            NaviSppTransport(
+                context = context,
+                macAddress = classicMeterAddress!!,
+                onStatus = { android.util.Log.i("NaviSpp", it) },
+            )
+        } else {
+            android.util.Log.i("NaviSpp", "BLE selection -> GATT only")
+            NaviBleTransport()
+        }
+
+        val sender = NaviFrameSender(
+            transport = transport,
             onStatus = { status ->
                 val text = strings.castStatus(status)
+                // 经典链路的"快速失败"通道：BR/EDR 的链路监督超时要几十秒，socket
+                // 要等控制器判定断链才报错。发送器在 3 帧无确认（约 3~5 s）时就会
+                // 发 FramesDropped，用它先把弹窗弹出来，和 BLE 的体感对齐。
+                if (classicMeterAddress != null) {
+                    when (status) {
+                        is CastStatus.DeviceDisconnected,
+                        is CastStatus.FramesDropped -> connectFailure = text
+                        else -> Unit
+                    }
+                }
                 scope.launch {
                     // 同一状态连续上报（重试、区域不变）不重复排队，否则浮条会一直挂在屏幕上。
                     if (snackbarHostState.currentSnackbarData?.visuals?.message != text) {
@@ -238,16 +324,23 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
             },
         )
         bleSender = sender
-        VehicleBleManager.onNaviNotify = { uuid, value -> sender.onNotify(uuid, value) }
+        // The notify subscription now belongs to the sender's transport
+        // (NaviBleTransport wires VehicleBleManager.onNaviNotify itself), so an
+        // SPP-backed sender can be swapped in without touching this screen.
         return sender
     }
 
     var pendingVehicleConfig by remember { mutableStateOf<VehicleQrProtocol.Config?>(null) }
     var pendingBleConfig by remember { mutableStateOf<VehicleQrProtocol.BleConfig?>(null) }
     var scanError by remember { mutableStateOf<String?>(null) }
-    // 握手失败 / 连接失败的原因。VehicleBleManager 已经主动丢弃链路，这里只负责
-    // 把原因告诉用户并把状态复位回 Idle（否则右上角会一直挂着「断开」）。
-    var connectFailure by remember { mutableStateOf<String?>(null) }
+    // BLE 掉线由 VehicleBleManager.State.Error 弹窗；经典蓝牙没有这个状态机，
+    // 所以在这里补一个同样的"连接失败"弹窗：投屏途中链路消失时不再默默停止。
+    LaunchedEffect(classicLinkUp, bleProjecting) {
+        if (!classicLinkUp && classicWasUp && bleProjecting) {
+            connectFailure = classicMeterAddress?.let { strings.classicMeterDisconnected(it) }
+                ?: strings.castStatus(CastStatus.DeviceDisconnected)
+        }
+    }
     var lastScan by remember { mutableStateOf<Pair<String, Long>?>(null) }
 
     fun handleScanResult(contents: String) {
@@ -325,6 +418,12 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
         val config = pendingBleConfig
         if (config != null && grants.values.all { it }) {
             pendingBleConfig = null
+            // A BLE meter was picked: drop any classic selection so the two
+            // carriers never mix (ensureBleSender picks by page of origin).
+            ClassicMeterStore.clear(context)
+            classicMeterAddress = null
+            bleSender?.stop()
+            bleSender = null
             VehicleBleManager.connect(context, config)
         } else if (config != null) {
             scope.launch { snackbarHostState.showSnackbar(strings.snackNearbyDeniedForBle) }
@@ -355,6 +454,12 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
         }
         if (missing.isEmpty()) {
             pendingBleConfig = null
+            // A BLE meter was picked: drop any classic selection so the two
+            // carriers never mix (ensureBleSender picks by page of origin).
+            ClassicMeterStore.clear(context)
+            classicMeterAddress = null
+            bleSender?.stop()
+            bleSender = null
             VehicleBleManager.connect(context, config)
         } else {
             blePermissionLauncher.launch(missing.toTypedArray())
@@ -425,13 +530,38 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
             }
 
             // 断开后丢掉 sender：下次连接要重新握手（MTU 可能变了）。
+            // 经典蓝牙会话没有 BLE 状态（BLE 一直是 Idle），不能因此拆掉 sender。
             is VehicleBleManager.State.Disconnected, is VehicleBleManager.State.Idle -> {
-                bleSender?.stop()
-                bleSender = null
+                if (classicMeterAddress == null) {
+                    bleSender?.stop()
+                    bleSender = null
+                }
             }
 
             else -> Unit
         }
+    }
+
+    // 经典蓝牙（BT-only）仪表没有 BLE 的 NaviReady 事件：选好地址后就把 SPP 链路
+    // 拉起来并探测设备参数。这样宽高/FPS 在点「投屏」之前就是设备上报值
+    // （513x463、5fps，而不是界面默认的 410x370），配对弹窗也发生在连接阶段。
+    LaunchedEffect(classicMeterAddress, classicReconnectNonce, vehicleBleState) {
+        if (classicMeterAddress == null) return@LaunchedEffect
+        if (vehicleBleState !is VehicleBleManager.State.Idle) return@LaunchedEffect
+
+        val sender = ensureBleSender()
+        if (!sender.ensureLink()) {
+            android.util.Log.w("NaviSpp", "classic link open failed ($classicMeterAddress)")
+            classicLinkFailed = true
+            return@LaunchedEffect
+        }
+        classicLinkFailed = false
+        val info = sender.probeDeviceInfo() ?: return@LaunchedEffect
+        if (info.width > 0 && info.height > 0) {
+            castWidth = info.width.toString()
+            castHeight = info.height.toString()
+        }
+        info.requestedFps.takeIf { it in 1..60 }?.let { tcpFps = it.toString() }
     }
 
     connectFailure?.let { message ->
@@ -576,6 +706,9 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
         val sender = ensureBleSender()
 
         scope.launch {
+            // Classic meters have no pre-established link: open it here so the
+            // device can answer the area/FPS query. On BLE this is a no-op.
+            sender.ensureLink()
             // 连接时已把设备上报的区域与 FPS 填进输入框，这里以输入框为准：
             // 用户改了就用用户的（自定义覆盖），只有输入框为空/非法时才退回设备值。
             val info = sender.probeDeviceInfo()
@@ -604,7 +737,7 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
             }
             context.startActivity(intent)
 
-            sender.start(w, h, fpsEff, q)
+            sender.start(w, h, fpsEff)
         }
     }
 
@@ -652,7 +785,15 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
                         onClick = { stopVirtualNavi() },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(if (bleProjecting) strings.endBleCasting else strings.endVirtualNavi)
+                        Text(
+                            when {
+                                // 经典会话的停止按钮不该写成 BLE。
+                                bleProjecting && classicMeterAddress != null ->
+                                    strings.endClassicCasting
+                                bleProjecting -> strings.endBleCasting
+                                else -> strings.endVirtualNavi
+                            }
+                        )
                     }
                 }
             },
@@ -705,11 +846,21 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
                 vehicleBleState is VehicleBleManager.State.NaviReady
             val wifiLinkUp = vehicleWifiState is VehicleWifiManager.State.ApprovalPending ||
                 vehicleWifiState is VehicleWifiManager.State.Available
-            if (bleLinkUp || wifiLinkUp) {
+            // Live SPP state, not "an address is stored": after the meter is
+            // powered off the socket is gone and the bar must fall back to
+            // "+ Connect / scan" instead of offering Disconnect forever.
+            if (bleLinkUp || classicLinkUp || wifiLinkUp) {
                 TextButton(
                     onClick = {
                         VehicleBleManager.disconnect()
                         VehicleWifiManager.disconnect()
+                        // 经典蓝牙没有 manager 管状态：停 sender 并清掉记住的地址。
+                        if (classicMeterAddress != null) {
+                            bleSender?.stop()
+                            bleSender = null
+                            ClassicMeterStore.clear(context)
+                            classicMeterAddress = null
+                        }
                     },
                 ) {
                     Icon(Icons.Outlined.LinkOff, contentDescription = null)
@@ -748,7 +899,22 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
         val wifiActive = vehicleWifiState !is VehicleWifiManager.State.Idle
         val connText: String
         val connColor: Color
-        if (bleActive) {
+        if (classicMeterAddress != null && !bleActive) {
+            // BT-only meter: there is no BLE state to read, so the stored address
+            // plus the live SPP link state are the whole story.
+            val addr = classicMeterAddress!!
+            connText = when {
+                classicLinkUp -> strings.classicMeterConnected(addr)
+                classicWasUp -> strings.classicMeterDisconnected(addr)
+                classicLinkFailed -> strings.classicMeterFailed(addr)
+                else -> strings.classicMeterSelected(addr)
+            }
+            connColor = when {
+                classicLinkUp -> MaterialTheme.colorScheme.primary
+                classicWasUp || classicLinkFailed -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.outline
+            }
+        } else if (bleActive) {
             connText = when (val s = vehicleBleState) {
                 is VehicleBleManager.State.Connecting ->
                     strings.bleConnecting(s.config.address)
@@ -961,7 +1127,10 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
         )
 
         // 投屏按钮：BLE 就绪时走 BLE，否则走 WiFi/预览
-        val bleReady = vehicleBleState is VehicleBleManager.State.NaviReady
+        // 经典蓝牙（BT-only）仪表没有 BLE 状态，地址本身就算就绪——SPP socket 在
+        // 点「开始投屏」时才建立，失败由 sender 的状态回报。
+        val bleReady = vehicleBleState is VehicleBleManager.State.NaviReady ||
+            classicMeterAddress != null
 
         Button(
             onClick = {
@@ -985,6 +1154,7 @@ fun NaviHomeScreen(modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(when {
+                classicMeterAddress != null -> strings.startClassicCasting
                 bleReady -> strings.startBleCasting
                 tcpHost.isNotBlank() -> strings.startWifiCasting
                 else -> strings.startPreviewCasting
