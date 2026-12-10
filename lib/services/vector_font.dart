@@ -3,9 +3,12 @@
 // **HoneyGUI 矢量字体**（`VecFont`）子集器：把内置 TTF 按"内容里用到的字"裁出来，
 // 产出设备 `0x80/0x83/0x84` 的 FONT 成员。
 //
-// 格式来源：`honeygui-design/tools/font-converter`（TS 实现）。
+// 格式来源：`honeygui-design/tools/font-converter`（TS 实现，golden 逻辑）+
+// 固件 `modules/honeygui/realgui/engine/font/font_ttf.c` 的解析/绘制代码。
+// 逐字段对照过两者的产物，本文件的写出顺序、位域、坐标口径都以它们为准。
+//
 //   Header（小端）:
-//     [len u8][fileFlag=2][ver 0,0,0,1][fontSize u8][renderMode u8][bitfield u8]
+//     [len u8][fileFlag=2][ver 3,3,1,0][fontSize u8][renderMode u8][bitfield u8]
 //     [indexAreaSize i32][nameLen u8][ascent i16][descent i16][lineGap i16]
 //     [name + NUL][unitsPerEm u16]
 //   bitfield: bit0 bold / bit1 italic / bit2 rvd / **bit3 = OFFSET 索引模式**
@@ -13,8 +16,18 @@
 //     —— 设备对 cheer 字体要求紧凑索引；ADDRESS 模式是 65536×4=256 KiB 起步，
 //        直接顶爆 128 KiB 的上限。
 //   Glyph:
-//     [sx0 sy0 sx1 sy1 i16（font units，Y 已翻转）][advance u16]
+//     [sx0 sy0 sx1 sy1 i16][advance u16]
 //     [windingCount u8][windingLengths u8 × N][points (i16 x, i16 y) × 总点数]
+//
+// 两条容易踩的约定（都是照固件定的，不是抄 TS 工具）：
+//
+//   * **版本号必须写 3.3.1.0**。`font_ttf.c:1649` 是 `if (header->version[0] >= 3)`
+//     才走 V3 排版（读 unitsPerEm 算 baseline / 行高）；写成 0.0.0.1 会落进
+//     "Deprecated legacy layout"，基线恒为 0、行高直接等于字号。
+//   * **bbox 是 Y 向下、轮廓点是 Y 向上**。绘制时固件算
+//     `windingsf.y = (-glyph_y0 - point.y) * scale`：点保持 TTF 原始的 y-up，
+//     而 bbox 取负（sy0 = -yMax、sy1 = -yMin，正好是"顶边为负"的屏幕口径）。
+//     两边都翻或都不翻，字形就会上下颠倒。
 //
 // 坐标不做缩放：设备按 `unitsPerEm` 自己缩；曲线按 flatness 拆成折线（与参考
 // 工具同一个 stbtt 口径：flatness = 1 / (scale * renderMode)）。
@@ -34,9 +47,15 @@ const String kPackFontPath = 'fonts/MiSans-Medium.ttf';
 /// 写进头部的字体名（不含扩展名）。
 const String kBundledFontName = 'MiSans-Medium';
 
-/// 设备端用不到这些值做排版，但格式要求它们存在；与参考工具默认一致。
+/// 设备端用不到这些值做排版，但格式要求它们存在。
+///
+/// 参考工具（`font-converter`）把 `fontSize` 写成配置值（默认 16），`render_mode`
+/// **恒写 0**（源码注释：`renderMode: 0, // Unused for vector fonts`）——golden
+/// 文件里也是 0。`render_mode` 只用来算 flatness，而 flatness 取的是配置里的
+/// BIT_4(4)，所以两个常量分开：一个进文件，一个只管拆线密度。
 const int _kFontSizeField = 16;
-const int _kRenderMode = 4; // BIT_4，仅参与 flatness 计算
+const int _kHeaderRenderMode = 0;
+const int _kFlatnessRenderMode = 4; // BIT_4
 
 /// 一次子集化的结果。
 class VectorFontBlob {
@@ -84,7 +103,11 @@ Future<VectorFontBlob?> buildVectorFontSubset({
   }
   if (glyphs.isEmpty) return null;
 
-  final nameBytes = Uint8List.fromList(fontName.codeUnits);
+  // 参考工具拿**源 TTF 的文件名**当字体名，并把 '-' 换成 '_'
+  // （`MiSans-Medium.ttf` → `MiSans_Medium`，C++ 侧同样是 erase('.') 后再换）。
+  // 名字只是元数据，但既然要与 golden 对齐就照做。
+  final writtenName = fontName.replaceAll('-', '_');
+  final nameBytes = Uint8List.fromList(writtenName.codeUnits);
   final fontNameLength = nameBytes.length + 1;
   final headerLength = 20 + fontNameLength + 2;
   final indexSize = glyphs.length * 6;
@@ -123,12 +146,14 @@ Future<VectorFontBlob?> buildVectorFontSubset({
   // ── Header ──
   w8(headerLength);
   w8(2); // fileFlag: vector
+  // version 3.3.1.0：固件用 version[0] >= 3 判断"是否 V3 排版"，
+  // 低于 3 会走 legacy 分支（基线 0、行高=字号）。见文件头注释。
+  w8(3);
+  w8(3);
+  w8(1);
   w8(0);
-  w8(0);
-  w8(0);
-  w8(1); // version 0.0.0.1
   w8(_kFontSizeField);
-  w8(_kRenderMode);
+  w8(_kHeaderRenderMode);
   w8(0x08); // bit3 = OFFSET 索引
   wi32(indexSize);
   w8(fontNameLength);
@@ -256,7 +281,9 @@ class GlyphData {
   final int sx0, sy0, sx1, sy1;
   final int advance;
 
-  /// 每条折线的点序列（x, y，Y 已翻转，单位=font units）。
+  /// 每条折线的点序列（x, y，**保持 TTF 的 Y 向上**，单位=font units）。
+  ///
+  /// 首点与末点相同（闭合）—— 固件按 `winding_len - 1` 条边填充，末点必须回到起点。
   final List<List<(int, int)>> contours;
 
   int get pointCount => contours.fold(0, (a, c) => a + c.length);
@@ -565,10 +592,10 @@ class TtfFont {
     return result;
   }
 
-  /// 二次曲线拆折线 + Y 翻转。
+  /// 二次曲线拆折线（**不翻 Y**：点的坐标保持 TTF 的 y-up，翻转只发生在 bbox 里）。
   List<List<(int, int)>> _flattenAll(List<List<(int, int, bool)>> contours) {
-    final tol =
-        1.0 / ((_kFontSizeField / (ascender - descender)) * _kRenderMode);
+    final tol = 1.0 /
+        ((_kFontSizeField / (ascender - descender)) * _kFlatnessRenderMode);
     final out = <List<(int, int)>>[];
     for (final c in contours) {
       final flat = _flattenContour(c, tol);
@@ -606,12 +633,12 @@ class TtfFont {
 
     final out = <(int, int)>[];
     var cur = seq.first;
-    out.add((cur.$1, -cur.$2));
+    out.add((cur.$1, cur.$2));
     var i = 1;
     while (i < seq.length) {
       final p = seq[i];
       if (p.$3) {
-        out.add((p.$1, -p.$2));
+        out.add((p.$1, p.$2));
         cur = p;
         i++;
         continue;
@@ -633,22 +660,26 @@ class TtfFont {
                 true,
               );
         _flattenQuad(out, from, ctrl[k], to, tol, 0);
-        out.add((to.$1, -to.$2));
+        out.add((to.$1, to.$2));
         from = to;
       }
       cur = end;
       i = j + (j < seq.length ? 1 : 0);
     }
 
-    // 去掉首尾重复。
-    final cleaned = <(int, int)>[];
+    // 去掉相邻重复点，然后**补上闭合点**。
+    //
+    // 固件填充分段只画 `winding_len - 1` 条边：`for (j = 0; j < len - 1; j++)`
+    // 连 `winding[j] → winding[j+1]`，最后一条边（末点 → 首点）靠"末点就是首点"
+    // 来闭合。少这一条边，扫描线填充会漏边、字形缺角。
+    final closed = <(int, int)>[];
     for (final pt in out) {
-      if (cleaned.isEmpty || cleaned.last != pt) cleaned.add(pt);
+      if (closed.isEmpty || closed.last != pt) closed.add(pt);
     }
-    if (cleaned.length > 1 && cleaned.first == cleaned.last) {
-      cleaned.removeLast();
+    if (closed.length >= 3 && closed.first != closed.last) {
+      closed.add(closed.first);
     }
-    return cleaned;
+    return closed;
   }
 
   void _flattenQuad(
@@ -676,10 +707,14 @@ class TtfFont {
       true
     );
     _flattenQuad(out, p0, m01, m, tol, depth + 1);
-    out.add((m.$1, -m.$2));
+    out.add((m.$1, m.$2));
     _flattenQuad(out, m, m12, p1, tol, depth + 1);
   }
 
+  /// 字形包围盒，**屏幕口径（Y 向下）**：(x0, -yMax, x1, -yMin)。
+  ///
+  /// 轮廓点保持 y-up，但 bbox 要取负 —— 固件用 `-y0` 算"基线到字顶"的距离
+  /// （`bearing_y = -glyph_y0 * scale`），也就是 y0 必须是个负数。
   (int, int, int, int) _bbox(List<List<(int, int)>> contours) {
     var minX = 1 << 30, minY = 1 << 30, maxX = -(1 << 30), maxY = -(1 << 30);
     for (final c in contours) {
@@ -691,6 +726,6 @@ class TtfFont {
       }
     }
     if (minX > maxX) return (0, 0, 0, 0);
-    return (minX, minY, maxX, maxY);
+    return (minX, -maxY, maxX, -minY);
   }
 }

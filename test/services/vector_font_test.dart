@@ -72,10 +72,15 @@ void main() {
         return;
       }
       final bd = ByteData.view(b.buffer);
-      const nameLen = kBundledFontName.length + 1;
+      // 写进文件的字体名把 '-' 换成 '_'（对齐 font-converter 的命名口径）。
+      final writtenName = kBundledFontName.replaceAll('-', '_');
+      final nameLen = writtenName.length + 1;
       expect(b[0], 20 + nameLen + 2, reason: 'header length');
       expect(b[1], 2, reason: 'fileFlag = vector');
-      expect(b.sublist(2, 6), [0, 0, 0, 1], reason: 'version 0.0.0.1');
+      // 固件用 version[0] >= 3 判断 V3 排版，低于 3 会走 legacy 分支。
+      expect(b.sublist(2, 6), [3, 3, 1, 0], reason: 'version 3.3.1.0');
+      // render_mode 与参考工具一致恒为 0（只参与 flatness，不参与排版）。
+      expect(b[7], 0, reason: 'render_mode = 0');
       expect(b[8] & 0x08, 0x08, reason: 'OFFSET 索引模式');
       expect(bd.getInt32(9, Endian.little), blob.glyphCount * 6,
           reason: 'indexAreaSize');
@@ -84,7 +89,7 @@ void main() {
           reason: 'unitsPerEm 在文件末尾');
       // 字体名紧跟固定头。
       final name = String.fromCharCodes(b.sublist(20, 20 + nameLen - 1));
-      expect(name, kBundledFontName);
+      expect(name, writtenName);
       expect(b[20 + nameLen - 1], 0, reason: 'NUL 结尾');
     });
 
@@ -130,17 +135,25 @@ void main() {
         expect(sy1, greaterThanOrEqualTo(sy0));
         expect(advance, greaterThan(0));
         expect(windings, greaterThan(0));
-        // 点坐标必须落在 bbox 内（Y 已翻转，仍应自洽）。
+        // 点坐标是 y-up、bbox 是 y-down（屏幕口径），所以比对时要取负；
+        // 每条轮廓还必须首尾闭合（固件只画 len-1 条边）。
         var p = off + 11 + windings;
         for (var w = 0; w < windings; w++) {
           final len = bd.getUint8(off + 11 + w);
           expect(len, greaterThanOrEqualTo(3));
+          final first = (
+            bd.getInt16(p, Endian.little),
+            bd.getInt16(p + 2, Endian.little)
+          );
           for (var k = 0; k < len; k++) {
             final x = bd.getInt16(p, Endian.little);
             final y = bd.getInt16(p + 2, Endian.little);
             p += 4;
             expect(x, inInclusiveRange(sx0, sx1));
-            expect(y, inInclusiveRange(sy0, sy1));
+            expect(-y, inInclusiveRange(sy0, sy1), reason: 'bbox 是 Y 向下');
+            if (k == len - 1) {
+              expect((x, y), first, reason: '轮廓必须闭合');
+            }
           }
         }
       }
