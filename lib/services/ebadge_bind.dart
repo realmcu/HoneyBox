@@ -146,6 +146,12 @@ class EBadgeBindSession {
   String? _lastError;
   String? get lastError => _lastError;
 
+  /// 上一次 [login] 是**被设备拒绝**（收到 F3 FAILED）还是别的失败（超时/没发出去）。
+  ///
+  /// 只有"被拒绝"才值得就地改走 F0 重绑：超时说明链路本身有问题，再发一条只会
+  /// 把 3 秒认证窗口耗光。
+  bool _lastLoginRejected = false;
+
   final _changes = StreamController<EBadgeBindState>.broadcast();
   Stream<EBadgeBindState> get changes => _changes.stream;
 
@@ -163,16 +169,28 @@ class EBadgeBindSession {
   /// 「绑定与登录」。默认 false 保留"只登录、不擅自绑定"的语义，由调用方决定。
   Future<String?> autoLogin({bool bindIfUnbound = false}) async {
     final stored = await EBadgeBindTokenStore.tokenFor(deviceId);
-    if (stored == null) {
-      if (bindIfUnbound) {
-        link.logInfo('本机没有该设备的 token → 自动绑定（F0 → F2）');
-        return bind();
-      }
-      _set(EBadgeBindState.unbound);
-      link.logInfo('本机没有该设备的绑定 token，需先绑定（0xF0 起）');
-      return null;
+    if (stored != null) {
+      final err = await login(token: stored);
+      if (err == null) return null;
+      // 设备**明确拒绝**了这个 token（F3 FAILED），不是超时。最常见的成因是设备
+      // 侧刷过固件 / 恢复过出厂：KV 里的 token 没了，本地这份已经作废。
+      //
+      // 3 秒门禁还在跑，所以**不换连接**，就地补一次 F0→F2；成功了同一条链路
+      // 直接进入已登录态。之前没有这条兜底，用户每次连接都会被设备踢掉，只能
+      // 手动去解绑/重绑，而解绑本身又要求已登录 —— 死循环。
+      if (!_lastLoginRejected || !bindIfUnbound) return err;
+      link.logInfo('设备不认本地 token → 就地重新绑定（F0 → F2）', detail: '旧 token 作废');
+      await EBadgeBindTokenStore.forget(deviceId);
+      _token = null;
+      return bind();
     }
-    return login(token: stored);
+    if (bindIfUnbound) {
+      link.logInfo('本机没有该设备的 token → 自动绑定（F0 → F2）');
+      return bind();
+    }
+    _set(EBadgeBindState.unbound);
+    link.logInfo('本机没有该设备的绑定 token，需先绑定（0xF0 起）');
+    return null;
   }
 
   /// F4 登录。成功即进入已登录态（本次链路）。
@@ -189,6 +207,7 @@ class EBadgeBindSession {
     }
 
     _set(EBadgeBindState.working);
+    _lastLoginRejected = false;
     final r = await _await(
       send: () => link.send(
         EBadgeRequest.login(tok),
@@ -205,7 +224,8 @@ class EBadgeBindSession {
     }
     final frame = r as EBadgeBindResultFrame;
     if (!frame.succeed) {
-      _set(EBadgeBindState.failed, error: '设备拒绝登录（token 与本机保存的不一致，可能需要重新绑定）');
+      _lastLoginRejected = true;
+      _set(EBadgeBindState.failed, error: '设备拒绝了本机的 token（F3 FAILED）');
       return _lastError;
     }
     _token = tok;
@@ -242,7 +262,12 @@ class EBadgeBindSession {
     }
     final confirm = r as EBadgeBindConfirm;
     if (!confirm.accepted || confirm.token == null) {
-      final msg = '设备拒绝绑定：${confirm.describe()}';
+      // reason=2（设备已绑定）是唯一**App 无解**的情形：F0 被拒，F5 解绑又要求
+      // 已登录，软件层没有出路 —— 必须让用户知道要去设备上操作，而不是反复点。
+      final msg = confirm.reason == 2
+          ? '设备已被绑定，且不认本机的 token。请先在设备上解绑/恢复出厂，再重新绑定'
+              '（${confirm.describe()}）'
+          : '设备拒绝绑定：${confirm.describe()}';
       _set(EBadgeBindState.failed, error: msg);
       return msg;
     }

@@ -85,6 +85,12 @@ class EBadgeLink {
 
   void _emit(EBadgeLogEntry e) {
     if (_disposed) return;
+    // 同步打一份到 logcat：设备 3 秒认证窗口一到就断链，页面里的日志面板往往
+    // 来不及看（连上就断时根本点不进日志）。debug 包直接 `adb logcat | grep
+    // EBadgeLink` 就能拿到收发帧；release 下 kDebugMode=false，不会刷日志。
+    if (kDebugMode) {
+      debugPrint('EBadgeLink ${e.toPlainText().replaceAll('\n', ' ⏎ ')}');
+    }
     _log.add(e);
     if (_log.length > _logLimit) {
       _log.removeRange(0, _log.length - _logLimit);
@@ -206,7 +212,14 @@ class EBadgeLink {
       logInfo('eBadge 通道就绪（通知已重新使能）',
           detail: 'MTU=$_mtu(单写 $writeChunkSize B)');
 
-      unawaited(_negotiateMtu());
+      // MTU 协商**让开登录窗口**：设备只给 3 秒做完 F4→F3（或 F0→F1→F2→F3），
+      // 而一次 MTU 交换（3 个 ATT 包）实测能把登录往返从 ~50ms 拖到 ~400ms ——
+      // 在 3 秒预算里这是最不该花的时间。登录/绑定很快，1.2 秒后再谈 MTU 完全
+      // 来得及（用户点选文件、建传输都在那之后）。
+      unawaited(Future<void>.delayed(
+        const Duration(milliseconds: 1200),
+        () => _disposed ? null : _negotiateMtu(),
+      ));
       return true;
     } catch (e) {
       logError('挂载 eBadge 服务失败', detail: '$e');
