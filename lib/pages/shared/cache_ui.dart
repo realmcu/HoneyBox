@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/converter.dart';
 import '../../i18n/app_strings.dart';
+import '../../services/ebadge_pkg_cache.dart';
 import '../../services/file_cache.dart';
 import '../../services/image_bin.dart';
 import '../../services/image_jpeg.dart';
@@ -24,6 +25,8 @@ IconData cacheKindIcon(CacheKind kind) {
       return Icons.subtitles_outlined;
     case CacheKind.video:
       return Icons.movie_outlined;
+    case CacheKind.xpyPack:
+      return Icons.workspace_premium;
   }
 }
 
@@ -78,6 +81,11 @@ String cacheParamSummary(CacheEntry e, AppStrings strings) {
       final slides = int.tryParse(p['slides'] ?? '');
       if (slides != null) parts.add(strings.cacheImages(slides));
       break;
+    case CacheKind.xpyPack:
+      // 徽章整包：只标出包号，成员构成由页面自己说明。
+      final pkg = int.tryParse(e.params['pkg'] ?? '', radix: 16);
+      if (pkg != null) parts.add('0x${pkg.toRadixString(16).toUpperCase()}');
+      break;
   }
   return parts.isEmpty ? e.kind.label : parts.join(' · ');
 }
@@ -86,6 +94,21 @@ String cacheParamSummary(CacheEntry e, AppStrings strings) {
 /// Callers own the returned [ui.Image] and must dispose it.
 Future<ui.Image?> loadCacheThumb(CacheEntry e) async {
   if (e.kind == CacheKind.video) return null;
+  // 徽章整包：缓存里存了每一件的预览 JPEG（视频是首帧），取第一件能用的。
+  if (e.kind == CacheKind.xpyPack) {
+    try {
+      final pack = EBadgeCachedPack.decode(await e.file.readAsBytes());
+      final preview = pack?.members
+          .map((m) => m.preview)
+          .firstWhere((p) => p != null && p.isNotEmpty, orElse: () => null);
+      if (preview == null) return null;
+      final codec = await ui.instantiateImageCodec(preview);
+      final frame = await codec.getNextFrame();
+      return frame.image;
+    } catch (_) {
+      return null;
+    }
+  }
   try {
     final raw = await e.file.readAsBytes();
     // New caches hold the whole resource package; the preview is its primary

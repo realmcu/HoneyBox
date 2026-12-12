@@ -14,17 +14,22 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/ebadge_ble_transfer.dart';
+import '../../services/ebadge_pkg_cache.dart';
 import '../../services/ebadge_protocol.dart';
 import '../../services/ebadge_session.dart';
 import '../../services/ebadge_transfer_session.dart';
 import '../../services/ebadge_wifi_transport.dart';
 import '../../services/ebadge_xfer_config.dart';
+import '../../services/file_cache.dart';
 import '../../services/image_jpeg.dart';
 import '../../services/raster.dart';
 import '../../services/round_screen.dart';
+import '../shared/cache_ui.dart';
 import 'ebadge_xfer_spec.dart';
 import 'widgets/ebadge_page_scaffold.dart';
 
@@ -34,7 +39,7 @@ const int _kSide = kXferJpegSide;
 /// 进内存的源图片上限：解码本身还要一份 RGBA，太大说明选错文件了。
 const int _kMaxSourceBytes = 64 * 1024 * 1024;
 
-class EBadgeStillImageBody extends StatefulWidget {
+class EBadgeStillImageBody extends ConsumerStatefulWidget {
   const EBadgeStillImageBody({
     super.key,
     required this.session,
@@ -45,10 +50,11 @@ class EBadgeStillImageBody extends StatefulWidget {
   final String deviceId;
 
   @override
-  State<EBadgeStillImageBody> createState() => _EBadgeStillImageBodyState();
+  ConsumerState<EBadgeStillImageBody> createState() =>
+      _EBadgeStillImageBodyState();
 }
 
-class _EBadgeStillImageBodyState extends State<EBadgeStillImageBody> {
+class _EBadgeStillImageBodyState extends ConsumerState<EBadgeStillImageBody> {
   ui.Image? _src;
   int _srcW = 0;
   int _srcH = 0;
@@ -70,6 +76,10 @@ class _EBadgeStillImageBodyState extends State<EBadgeStillImageBody> {
   int _sentBytes = 0;
   int _totalBytes = 0;
   String? _note;
+
+  /// 当前这张是**从缓存载入**的成品 JPEG（`_cacheEntry != null`）。载入后不再
+  /// 跟随取景框重算 —— 用户在缓存面板里就是为了「原样再发一次」。
+  CacheEntry? _cacheEntry;
 
   EBadgeSession get _s => widget.session;
 
@@ -119,6 +129,9 @@ class _EBadgeStillImageBodyState extends State<EBadgeStillImageBody> {
       final img = await decodeUiImage(bytes);
       if (!mounted) return;
       setState(() {
+        // 重新选图 = 换内容：把"来自缓存"的标记清掉。不清的话 `_rebuild()` 会
+        // 一直早退，新选的图根本不会被合成/编码。
+        _cacheEntry = null;
         _src?.dispose();
         _src = img;
         _srcW = img.width;
@@ -137,6 +150,8 @@ class _EBadgeStillImageBodyState extends State<EBadgeStillImageBody> {
 
   /// 把当前取景（缩放/拖动）落到 466×466 的圆屏 JPEG 上。
   Future<void> _rebuild() async {
+    // 从缓存载入的成品不跟随取景框重算：那种情况下用户要的就是「原样再发一次」。
+    if (_cacheEntry != null) return;
     final src = _src;
     if (src == null || _srcW <= 0 || _srcH <= 0) return;
     if (_vp <= 0) {
@@ -284,9 +299,97 @@ class _EBadgeStillImageBodyState extends State<EBadgeStillImageBody> {
     }
 
     if (!mounted) return;
+    if (kDebugMode) {
+      debugPrint('[xfer] pkg=0x${EBadgePkgType.stillImage.toRadixString(16)} '
+          'fromCache=${_cacheEntry != null} err=$err');
+    }
     setState(() {
       _busy = false;
       _note = err ?? '完成';
+    });
+    if (err == null) await _saveToCache();
+  }
+
+  // ── 缓存 ─────────────────────────────────────────────────────────────────
+
+  String get _pkgKey => EBadgePkgType.stillImage.toRadixString(16);
+
+  Future<void> _loadFromCache() async {
+    final entry = await showCachePicker(
+      context,
+      CacheKind.xpyPack,
+      where: (e) => e.params['pkg'] == _pkgKey,
+      label: '静态图片',
+    );
+    if (entry == null || !mounted) return;
+    EBadgeCachedPack? pack;
+    try {
+      pack = EBadgeCachedPack.decode(await entry.file.readAsBytes());
+    } catch (_) {
+      pack = null;
+    }
+    if (pack == null || pack.members.length != 1) {
+      setState(() => _note = '这条缓存读不出来，已忽略');
+      return;
+    }
+    // 缓存里的成品回显到预览区：解码成 ui.Image 塞给取景框，这样载入后立刻
+    // 看得见画面（不用再走一遍取景 → 合成 → 编码）。
+    ui.Image? shown;
+    try {
+      shown = await decodeUiImage(pack.members.first.body);
+    } catch (_) {
+      shown = null;
+    }
+    if (!mounted) {
+      shown?.dispose();
+      return;
+    }
+    setState(() {
+      _jpeg = pack!.members.first.body;
+      if (shown != null) {
+        _src?.dispose();
+        _src = shown;
+        _srcW = shown.width;
+        _srcH = shown.height;
+      }
+      _cacheEntry = entry;
+      _note = '已载入缓存，可直接发送（不用再转换）';
+    });
+  }
+
+  Future<void> _saveToCache() async {
+    // 从缓存载入的内容不再回存，避免池子里堆重复项。
+    if (_cacheEntry != null) return;
+    final jpeg = _jpeg;
+    if (jpeg == null) return;
+    try {
+      await ref.read(fileCacheProvider).add(
+        CacheKind.xpyPack,
+        EBadgeCachedPack(
+          pkgType: EBadgePkgType.stillImage,
+          variant: 0,
+          members: [
+            EBadgeCachedMember(
+              baseType: EBadgeFileType.jpeg,
+              label: '静态图片',
+              fileName: 'static.bin',
+              body: jpeg,
+              preview: jpeg,
+            ),
+          ],
+        ).encode(),
+        {'pkg': _pkgKey},
+      );
+    } catch (_) {
+      // 见 ebadge_xfer_page：缓存写失败不影响发送结果。
+    }
+  }
+
+  void _clearCacheEntry() {
+    setState(() {
+      _cacheEntry = null;
+      _jpeg = null;
+      _note = '已清空载入的缓存内容';
     });
   }
 
@@ -323,16 +426,7 @@ class _EBadgeStillImageBodyState extends State<EBadgeStillImageBody> {
           width: double.infinity,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
           color: cs.surface,
-          child: Column(
-            children: [
-              _buildPreview(cs),
-              const SizedBox(height: 6),
-              Text(
-                _src == null ? '选一张图片，圆内即设备显示区域' : '双指缩放 / 拖动取景',
-                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-              ),
-            ],
-          ),
+          child: _buildPreview(cs),
         ),
         Divider(height: 1, color: cs.outline),
         Expanded(child: _buildSettings(cs, jpeg, disabled)),
@@ -349,10 +443,9 @@ class _EBadgeStillImageBodyState extends State<EBadgeStillImageBody> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         EBadgeActionRow(
-          label: '选择图片…',
+          label: '选择图片',
           busy: disabled,
           onPressed: _pick,
-          note: 'jpg / png / webp / bmp',
         ),
         const EBadgeSection('输出'),
         Row(
@@ -380,23 +473,53 @@ class _EBadgeStillImageBodyState extends State<EBadgeStillImageBody> {
                   _rebuild();
                 },
           title: const Text('圆外纯黑', style: TextStyle(fontSize: 13)),
-          subtitle: const Text('关闭后四角保留原图内容', style: TextStyle(fontSize: 11)),
           contentPadding: EdgeInsets.zero,
           dense: true,
         ),
-        Text(
-          jpeg == null
-              ? '产出：$_kSide×$_kSide JPEG'
-              : '产出：$_kSide×$_kSide · ${ebadgeBytesText(jpeg.length)}'
-                  '${_converting ? ' · 生成中…' : ''}',
-          style: const TextStyle(fontSize: 12),
-        ),
         const EBadgeSection('执行'),
-        EBadgeActionRow(
-          label: '发送',
-          busy: disabled,
-          onPressed: jpeg == null || _busy ? null : _send,
-          note: kXferSpecStill.transportReason,
+        // 缓存与其它 xpy 页一致：成功发过的成品可以留着原样重发，不必重新
+        // 解码 / 裁切 / 编码。
+        if (_cacheEntry != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              children: [
+                const Icon(Icons.history, size: 16, color: Color(0xFF5F6368)),
+                const SizedBox(width: 6),
+                const Expanded(
+                  child: Text('当前图片来自缓存，可直接发送', style: TextStyle(fontSize: 12)),
+                ),
+                TextButton(
+                  onPressed: disabled ? null : _clearCacheEntry,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  child: const Text('清空'),
+                ),
+              ],
+            ),
+          ),
+        Row(
+          children: [
+            CacheLoadButton(
+              onPressed: disabled ? null : _loadFromCache,
+              tooltip: '载入缓存（跳过转换）',
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: EBadgeActionRow(
+                label: '发送',
+                busy: disabled,
+                onPressed: jpeg == null || _busy ? null : _send,
+                // 产出规格并进说明行：原来单独一行「产出：466×466 · 12.3KB」，
+                // 和发送按钮说的是同一件事。
+                note: '$_kSide×$_kSide JPEG'
+                    '${jpeg == null ? '' : ' · ${ebadgeBytesText(jpeg.length)}'}'
+                    '${_converting ? ' · 生成中…' : ''}',
+              ),
+            ),
+          ],
         ),
         if (_busy) ...[
           const SizedBox(height: 6),

@@ -17,7 +17,15 @@ import 'l2_file_transfer.dart';
 enum CacheKind {
   image('image', '图片', 'bin', TYPE.image, 'image.bin'),
   danmaku('danmaku', '弹幕', 'bin', TYPE.image, 'danmaku.bin'),
-  video('video', '视频', 'avi', TYPE.video, 'video.avi');
+  video('video', '视频', 'avi', TYPE.video, 'video.avi'),
+
+  /// xpy 徽章：缓存的是**整个功能包**（1–2 个成员打成一个容器），一个文件就是
+  /// 一次完整发送内容，重发时不必再走转换。包类型记在文件名参数里
+  /// （`pkg-86`），选包时按它过滤。
+  ///
+  /// [fileType] 对它没有意义：xpy 的发送走 `EBadgeBleTransfer` /
+  /// `EBadgeTransferSession`，不经过 demo 那套 [send]。
+  xpyPack('xpy', '徽章包', 'xpk', 0, 'ebadge_pack.bin');
 
   const CacheKind(
     this.key,

@@ -4,16 +4,21 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/ebadge_ble_transfer.dart';
+import '../../services/ebadge_pkg_cache.dart';
 import '../../services/ebadge_protocol.dart';
 import '../../services/ebadge_session.dart';
 import '../../services/ebadge_transfer_session.dart';
 import '../../services/ebadge_xfer_config.dart';
 import '../../services/ebadge_wifi_transport.dart';
+import '../../services/file_cache.dart';
 import '../../services/round_screen.dart';
 import '../../services/round_size_store.dart';
+import '../shared/cache_ui.dart';
 import 'ebadge_json_builder.dart';
 import 'ebadge_still_image_body.dart';
 import 'ebadge_xfer_spec.dart';
@@ -96,7 +101,7 @@ class _Picked {
   final int sourceSize;
 }
 
-class _XferBody extends StatefulWidget {
+class _XferBody extends ConsumerStatefulWidget {
   const _XferBody({
     required this.spec,
     required this.session,
@@ -110,10 +115,10 @@ class _XferBody extends StatefulWidget {
   final String deviceId;
 
   @override
-  State<_XferBody> createState() => _XferBodyState();
+  ConsumerState<_XferBody> createState() => _XferBodyState();
 }
 
-class _XferBodyState extends State<_XferBody> {
+class _XferBodyState extends ConsumerState<_XferBody> {
   int _variant = 0;
   bool _busy = false;
   bool _processing = false;
@@ -141,6 +146,12 @@ class _XferBodyState extends State<_XferBody> {
 
   /// 按槽位下标存；null = 还没选。
   final List<_Picked?> _picked = [];
+
+  /// 本次内容是从缓存载入的（只是一个提示 + 清空入口）。
+  CacheEntry? _cacheEntry;
+
+  /// 缓存按包类型分池：`pkg-86` 之类写进文件名参数，选包时据此过滤。
+  String get _pkgKey => widget.spec.pkgType.toRadixString(16);
 
   EBadgeSession get _s => widget.session;
   XferVariant get _v => widget.spec.variants[_variant];
@@ -381,6 +392,9 @@ class _XferBodyState extends State<_XferBody> {
       }
       setState(() {
         _processing = false;
+        // 重新选文件 = 换内容：缓存那套提示/「不再回存」的标记一律作废，
+        // 这次发成功要正常写一份新缓存。
+        _cacheEntry = null;
         _picked[slot] = _Picked(
           fileName: f.name,
           body: body,
@@ -567,6 +581,95 @@ class _XferBodyState extends State<_XferBody> {
 
   int get _total => _picked.fold<int>(0, (a, p) => a + (p?.body.length ?? 0));
 
+  // ── 缓存：整包存取 ───────────────────────────────────────────────────────
+  //
+  // demo 那几页把转换结果存进 FileCache，重发时不再转换。xpy 这边一次发送是
+  // 「1–2 个成员」的成套内容（萌宠 A/B、轮播几张图最典型），所以整包打成一个
+  // 容器存（[EBadgeCachedPack]），载入即恢复全部成员 —— 点发送不用再转码。
+
+  Future<void> _loadFromCache() async {
+    final entry = await showCachePicker(
+      context,
+      CacheKind.xpyPack,
+      where: (e) => e.params['pkg'] == _pkgKey,
+      label: widget.spec.title,
+    );
+    if (entry == null || !mounted) return;
+    EBadgeCachedPack? pack;
+    try {
+      pack = EBadgeCachedPack.decode(await entry.file.readAsBytes());
+    } catch (_) {
+      pack = null;
+    }
+    if (pack == null) {
+      setState(() => _note = '缓存文件读不出来，已忽略');
+      return;
+    }
+    if (pack.pkgType != widget.spec.pkgType || pack.members.length != _v.num) {
+      setState(() => _note = '这条缓存和当前页面不匹配（包类型或成员数不同）');
+      return;
+    }
+    setState(() {
+      for (var i = 0; i < _v.num; i++) {
+        final m = pack!.members[i];
+        final isVideo = _v.slots[i].prep == XferSlotPrep.video;
+        _picked[i] = _Picked(
+          fileName: m.fileName,
+          body: m.body,
+          sourceBytes: m.body.length,
+          // 预览优先级：缓存里的预览 JPEG（视频是首帧）→ 图片槽的成品本身。
+          // 有了它，载入缓存后预览区立刻有画面，不用再转一遍。
+          preview: m.preview ?? (isVideo ? null : m.body),
+          isVideo: isVideo,
+        );
+      }
+      _cacheEntry = entry;
+      _note = '已载入缓存，可直接发送（不用再转换）';
+    });
+  }
+
+  /// 成功发出去之后把这次的内容整包存一份。
+  Future<void> _saveToCache() async {
+    // 这次内容本来就是从缓存载入的 —— 再存一份只会在池子里堆重复项。
+    if (_cacheEntry != null) return;
+    final members = <EBadgeCachedMember>[];
+    for (var i = 0; i < _v.num; i++) {
+      final p = _picked[i];
+      if (p == null) return;
+      members.add(EBadgeCachedMember(
+        baseType: _v.slots[i].baseType,
+        label: _v.slots[i].label,
+        fileName: p.fileName,
+        body: p.body,
+        // 存一份预览：视频的 AVI 在 Dart 侧解不了，没有它载入后预览区就是空白。
+        preview: p.preview,
+      ));
+    }
+    try {
+      await ref.read(fileCacheProvider).add(
+        CacheKind.xpyPack,
+        EBadgeCachedPack(
+          pkgType: widget.spec.pkgType,
+          variant: _variant,
+          members: members,
+        ).encode(),
+        {'pkg': _pkgKey},
+      );
+    } catch (_) {
+      // 缓存是"省时间"，写不进去不该影响发送结果。
+    }
+  }
+
+  void _clearCacheEntry() {
+    setState(() {
+      for (var i = 0; i < _v.num; i++) {
+        _picked[i] = null;
+      }
+      _cacheEntry = null;
+      _note = '已清空载入的缓存内容';
+    });
+  }
+
   Future<void> _run() async {
     if (_problems().isNotEmpty) return;
     final members = [
@@ -626,10 +729,18 @@ class _XferBodyState extends State<_XferBody> {
     }
 
     if (!mounted) return;
+    // 现场排查：结果同时打一份到 logcat（debug 包）。缓存载入后再发失败时，
+    // 这一行是最直接的证据 —— 页面上的 note 往往来不及看就被下次操作覆盖。
+    if (kDebugMode) {
+      debugPrint('[xfer] pkg=0x${widget.spec.pkgType.toRadixString(16)} '
+          'fromCache=${_cacheEntry != null} err=$err');
+    }
     setState(() {
       _busy = false;
       _note = err ?? '完成';
     });
+    // 发成功就把这一整包存下来：下次进来「载入缓存 → 发送」即可，省掉转码。
+    if (err == null) await _saveToCache();
   }
 
   static String _stageText(EBadgeXferStage s) => switch (s) {
@@ -664,9 +775,10 @@ class _XferBodyState extends State<_XferBody> {
     final pinPreview = preview != null;
 
     final settings = <Widget>[
-      Text(widget.spec.doc, style: const TextStyle(fontSize: 12)),
+      // 组合与参数合成一节：原来「说明 / 数据面 / 视频输出」三段小字全是
+      // 同一个包固定不变的信息，读一次就够，不该每次进页面都占三行。
       if (widget.spec.variants.length > 1) ...[
-        const EBadgeSection('成员组合（决定 Offer 的 NUM）'),
+        const EBadgeSection('组合'),
         Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -680,19 +792,10 @@ class _XferBodyState extends State<_XferBody> {
           ],
         ),
       ],
-      const EBadgeSection('数据面（由功能包决定，不可选）'),
-      Text(
-        _useBle ? 'BLE · 0x0A–0x0F（GATT 停等）' : 'Wi-Fi · 0x10（TCP 9000）',
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-      ),
-      Text(
-        widget.spec.transportReason,
-        style: const TextStyle(fontSize: 11, color: Color(0xFF5F6368)),
-      ),
       // 视频口径只在有视频槽的组合里出现。改尺寸或质量都会让已选视频作废 ——
       // 它们是转码结果，不是原始文件，改参数必须重转。
       if (_hasVideo) ...[
-        const EBadgeSection('视频输出（MJPEG，帧为 YUV420 JPEG）'),
+        const EBadgeSection('参数'),
         Wrap(
           spacing: 8,
           children: [
@@ -745,22 +848,9 @@ class _XferBodyState extends State<_XferBody> {
             ),
           ],
         ),
-        const Text(
-          '质量越大体积越大（单件 ≤5 MiB）。',
-          style: TextStyle(fontSize: 11),
-        ),
       ],
-      const EBadgeSection('成员（按 file_id 顺序）'),
+      const EBadgeSection('成员'),
       for (var i = 0; i < _v.num; i++) _buildSlot(context, i, disabled, cs),
-      if (problems.isEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Text(
-            'Σ ${ebadgeBytesText(total)}（Offer 的 SIZE）'
-            '${widget.spec.batchMaxBytes == null ? '' : '，上限 ${ebadgeBytesText(widget.spec.batchMaxBytes!)}'}',
-            style: const TextStyle(fontSize: 12),
-          ),
-        ),
       for (final p in problems)
         Padding(
           padding: const EdgeInsets.only(top: 4),
@@ -772,13 +862,50 @@ class _XferBodyState extends State<_XferBody> {
         preview,
       ],
       const EBadgeSection('执行'),
-      EBadgeActionRow(
-        label: '发送',
-        busy: disabled,
-        onPressed: problems.isEmpty ? _run : null,
-        note:
-            '${widget.spec.pkgType == 0 ? '' : '0x${widget.spec.pkgType.toRadixString(16).toUpperCase()} · '}'
-            'NUM=${_v.num} · ${_useBle ? 'BLE 0x0A' : 'Wi-Fi 0x10'}',
+      // 缓存：和 demo 各页一样，成功发过一次的内容可以整包留在本地，
+      // 下次「载入缓存 → 发送」就跳过解码/裁切/转码（视频转码最费时间）。
+      if (_cacheEntry != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            children: [
+              const Icon(Icons.history, size: 16, color: Color(0xFF5F6368)),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text('当前内容来自缓存，可直接发送', style: TextStyle(fontSize: 12)),
+              ),
+              TextButton(
+                onPressed: disabled ? null : _clearCacheEntry,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: const Text('清空'),
+              ),
+            ],
+          ),
+        ),
+      Row(
+        children: [
+          CacheLoadButton(
+            onPressed: disabled ? null : _loadFromCache,
+            tooltip: '载入缓存（跳过转换）',
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: EBadgeActionRow(
+              label: '发送',
+              busy: disabled,
+              onPressed: problems.isEmpty ? _run : null,
+              // 包号 / 成员数 / 数据面 / 合计字节挤成一行说明，替代原来那三段
+              // 独立文字（信息一样，占的地方少一半）。
+              note:
+                  '${widget.spec.pkgType == 0 ? '' : '0x${widget.spec.pkgType.toRadixString(16).toUpperCase()} · '}'
+                  'NUM=${_v.num} · ${_useBle ? 'BLE' : 'Wi-Fi'}'
+                  '${total > 0 ? ' · Σ ${ebadgeBytesText(total)}' : ''}',
+            ),
+          ),
+        ],
       ),
       // 传输进度：字节进度能拿到就画定量条，拿不到（等设备同意/等 AP）画不定量条。
       if (_busy) ...[
@@ -1047,7 +1174,6 @@ class _XferBodyState extends State<_XferBody> {
   ) {
     final XferSlot s = _v.slots[i];
     final picked = _picked[i];
-    final typeName = EBadgeFileType.name(s.baseType);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
@@ -1055,11 +1181,11 @@ class _XferBodyState extends State<_XferBody> {
         children: [
           Row(
             children: [
+              // 只留"第几件 + 槽位名"：几何/类型/上限是固定信息，塞在标题里
+              // 每次都占一行还容易把选择按钮挤出去 —— 超限时错误行会明确报出来。
               Expanded(
                 child: Text(
-                  'file_id=$i  ${s.label}'
-                  '${s.geometry.isEmpty ? '' : ' · ${s.geometry}'}'
-                  ' · $typeName ≤${ebadgeBytesText(s.maxBytes)}',
+                  'file_id=$i  ${s.label}',
                   style: const TextStyle(fontSize: 12),
                 ),
               ),
@@ -1079,9 +1205,8 @@ class _XferBodyState extends State<_XferBody> {
                 style: const TextStyle(fontSize: 11, color: Color(0xFF5F6368))),
           if (picked != null)
             Text(
-              '${picked.fileName}：${ebadgeBytesText(picked.sourceBytes)} → '
-              '${ebadgeBytesText(picked.body.length)}',
-              style: const TextStyle(fontSize: 12),
+              '${picked.fileName} · ${ebadgeBytesText(picked.body.length)}',
+              style: const TextStyle(fontSize: 12, color: Color(0xFF5F6368)),
             ),
         ],
       ),

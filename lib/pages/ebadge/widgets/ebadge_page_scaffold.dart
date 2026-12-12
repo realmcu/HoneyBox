@@ -413,10 +413,16 @@ class EBadgeActionRow extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 8),
         child: Row(
           children: [
-            SizedBox(
-              width: 132,
+            // 按钮按文字**自适应宽度**，不再是写死的 132 —— 固定宽度下
+            // 「选择图片…」这种五字标签会被省略号吃掉，而短标签（发送/重选）
+            // 又白占一大截。下限 88 保证一排按钮高度和观感一致。
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 88, maxWidth: 168),
               child: FilledButton.tonal(
                 onPressed: busy ? null : onPressed,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                ),
                 child: busy
                     ? const SizedBox(
                         width: 16,

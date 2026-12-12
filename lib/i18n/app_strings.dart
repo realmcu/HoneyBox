@@ -249,6 +249,7 @@ class ZhStrings extends AppStrings {
         CacheKind.image => featureImage,
         CacheKind.danmaku => featureDanmaku,
         CacheKind.video => '视频',
+        CacheKind.xpyPack => '徽章包',
       };
 
   @override
@@ -731,6 +732,7 @@ class EnStrings extends AppStrings {
         CacheKind.image => 'Images',
         CacheKind.danmaku => 'Danmaku',
         CacheKind.video => 'Video',
+        CacheKind.xpyPack => 'Badge packs',
       };
 
   @override
