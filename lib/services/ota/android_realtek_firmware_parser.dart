@@ -46,26 +46,26 @@ class AndroidRealtekFirmwareParser implements FirmwareParser {
     final sdkMismatch = sdkFields &&
         header.imageId != null &&
         (single['imageId'] != header.imageId ||
-            single['binId'] != header.binId ||
-            single['version'] != header.version ||
-            single['size'] != header.imageSize! - 12);
+            ((single['version'] as int) & 0xFFFFFFFF) !=
+                (header.version! & 0xFFFFFFFF) ||
+            (single['size'] != header.payloadLength &&
+                single['size'] != header.imageSize));
     final status = data['status'];
     final sdkError =
         data['errorCode'] != null || (status is int && status != 4096);
-    final format =
-        header.status == RealtekHeaderStatus.block || sdkError || sdkMismatch
-            ? OtaCheckStatus.block
-            : header.status == RealtekHeaderStatus.pass &&
-                    status == 4096 &&
-                    sdkFields
-                ? OtaCheckStatus.pass
-                : OtaCheckStatus.unknown;
+    final format = header.status == RealtekHeaderStatus.block
+        ? OtaCheckStatus.block
+        : header.status == RealtekHeaderStatus.pass
+            ? (!header.isRawImage && sdkError
+                ? OtaCheckStatus.block
+                : OtaCheckStatus.pass)
+            : OtaCheckStatus.unknown;
     final match = registry.match(header);
     final profile = match.profile;
     final deviceIc = capabilities.otaDeviceInfo?.icType ??
         capabilities.icType ??
         capabilities.expectedIcType;
-    final expectedIc = deviceIc ?? profile?.icType;
+    final expectedIc = deviceIc ?? profile?.icType ?? header.icType;
     final chip = header.icType == null || expectedIc == null
         ? OtaCheckStatus.unknown
         : header.icType == expectedIc
@@ -184,8 +184,11 @@ class AndroidRealtekFirmwareParser implements FirmwareParser {
                                 ? '电量 $batteryValue% 低于 $threshold%，已读到未充电，设备可能拒绝进入升级模式'
                                 : '电量 $batteryValue% 低于 $threshold%，设备可能拒绝进入升级模式')
                             : '电量 $batteryValue%，达到阈值 $threshold%';
+    final rawStatus = Map<String, Object?>.from(data)
+      ..['targetVersion'] = header.version
+      ..['rawImage'] = header.isRawImage;
     return FirmwareParseResult(
-        rawStatus: data,
+        rawStatus: rawStatus,
         type: data['type'] is String
             ? data['type'] as String
             : (format == OtaCheckStatus.pass ? 'Realtek' : null),
@@ -193,6 +196,9 @@ class AndroidRealtekFirmwareParser implements FirmwareParser {
         checks: [
           OtaCheck('format', format,
               '固件格式：${format.name}；${header.reason}${sdkMismatch ? '；SDK 镜像字段不一致' : ''}'),
+          if (sdkMismatch)
+            const OtaCheck('sdk_fields', OtaCheckStatus.warn,
+                'SDK 镜像字段与文件头不一致，以文件头校验结果为准'),
           OtaCheck(
               'chip',
               chip,
@@ -224,4 +230,4 @@ bool infoIcMismatch(
     capabilities.otaDeviceInfo!.icType != profile.icType;
 
 String formatOtaVersion(int value) =>
-    '0x${value.toRadixString(16).padLeft(8, '0')} (${value & 0xf}.${(value >> 4) & 0xff}.${(value >> 12) & 0x7fff})';
+    '0x${value.toRadixString(16).padLeft(8, '0')} (${value & 0xf}.${(value >> 4) & 0xff}.${(value >> 12) & 0x7fff}.${(value >> 27) & 0x1f})';

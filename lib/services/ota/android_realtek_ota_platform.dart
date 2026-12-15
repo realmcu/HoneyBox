@@ -46,6 +46,21 @@ class AndroidRealtekOtaPlatform implements OtaPlatform {
     }
   }
 
+  /// Target information read from the connected Realtek SDK session.
+  ///
+  /// The SDK owns the GATT connection after [prepare], so the FlutterBlue
+  /// version reader above cannot be used for this readback.
+  Future<Map<String, Object?>?> readTargetInfo() async {
+    if (!_prepared || _reading || _preparing || _closing) return null;
+    try {
+      final map = await _commands
+          .invokeMapMethod<Object?, Object?>('deviceCapabilities');
+      return map?.map((key, value) => MapEntry(key.toString(), value));
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Future<void> prepare(String deviceId, {String? sessionId}) async {
     if (_reading || _preparing || _needsClose || _closing) {

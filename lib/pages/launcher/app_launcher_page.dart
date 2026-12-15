@@ -63,6 +63,8 @@ class AppLauncherPage extends ConsumerWidget {
             itemBuilder: (context) => [
               PopupMenuItem(
                   value: '/chip-config', child: Text(strings.menuChipConfig)),
+              const PopupMenuItem(
+                  value: '/rtl8762d-ota', child: Text('RTL8762D OTA')),
               PopupMenuItem(
                   value: _kUpdateAction, child: Text(strings.menuCheckUpdate)),
             ],

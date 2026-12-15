@@ -1,6 +1,7 @@
 package com.honeygui.honeybox
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Handler
 import android.os.Looper
 import com.realsil.sdk.core.RtkConfigure
@@ -61,8 +62,11 @@ class RealtekOtaBridge(context: Context, messenger: BinaryMessenger) {
                             started = true
                             processing = false
                             prepared = false
-                            RtkCore.initialize(app, RtkConfigure.Builder().debugEnabled(false).printLog(false).build())
-                            RtkDfu.initialize(app, false)
+                            val debugLogs =
+                                app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+                            RtkCore.initialize(app, RtkConfigure.Builder()
+                                .debugEnabled(debugLogs).printLog(debugLogs).build())
+                            RtkDfu.initialize(app, debugLogs)
                             adapter = GattDfuAdapter.getInstance(app)
                             if (adapter?.initialize(callback(current)) != true) {
                                 cleanup()

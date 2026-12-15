@@ -22,6 +22,7 @@ import 'pages/watch/pages/watch_health_page.dart';
 import 'pages/watch/pages/watch_factory_page.dart';
 import 'pages/watch/pages/watch_god_mode_page.dart';
 import 'pages/ota/watch_rtl87x3g_ota_page.dart';
+import 'pages/ota/rtl8762d_ota_scan_page.dart';
 
 class HoneyBoxApp extends ConsumerStatefulWidget {
   const HoneyBoxApp({super.key});
@@ -148,6 +149,9 @@ class _HoneyBoxAppState extends ConsumerState<HoneyBoxApp> {
                 deviceId: args?['deviceId'] ?? '',
                 resourceOta: true,
               );
+              break;
+            case '/rtl8762d-ota':
+              page = const Rtl8762dOtaScanPage();
               break;
             default:
               page = const EBadgeAppRoot();

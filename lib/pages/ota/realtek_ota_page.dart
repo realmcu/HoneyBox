@@ -571,6 +571,9 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
             _pendingVerification = outcome == OtaOutcome.pendingVerification;
           }
         });
+        if (event['ready'] == true && widget.target == OtaTarget.rtl8762d) {
+          unawaited(_refreshRtl8762dTargetInfo());
+        }
         if (done) {
           _stopMetrics();
           _releaseOwnership();
@@ -730,6 +733,29 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
     }
   }
 
+  Future<void> _refreshRtl8762dTargetInfo() async {
+    final platform = _platform;
+    if (platform is! AndroidRealtekOtaPlatform) return;
+    final info = await platform.readTargetInfo();
+    if (!mounted) return;
+    final old = _capabilities;
+    final ic = info?['icType'];
+    final version = info?['currentVersion'];
+    final capacity = info?['capacity'];
+    setState(() {
+      _capabilities = DeviceCapabilities(
+          confirmed: true,
+          icType: ic is int ? ic : old?.icType,
+          expectedIcType: ic is int ? ic : (old?.expectedIcType ?? 9),
+          currentVersion: version is int ? version : old?.currentVersion,
+          otaDeviceInfo: old?.otaDeviceInfo,
+          batteryPercent: old?.batteryPercent,
+          charging: old?.charging,
+          deviceReportedCapacity:
+              capacity is int ? capacity : old?.deviceReportedCapacity);
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _session?.checkTimeout();
@@ -851,9 +877,14 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
           raw is Map ? raw['requiresAppVersionPostcheck'] != false : true;
       final images = raw is Map ? raw['images'] : null;
       final first = images is List && images.length == 1 ? images.first : null;
-      final target = first is Map && first['version'] is int
-          ? first['version'] as int
+      final targetFromHeader = raw is Map && raw['targetVersion'] is int
+          ? raw['targetVersion']
           : null;
+      final target = targetFromHeader is int
+          ? targetFromHeader
+          : first is Map && first['version'] is int
+              ? first['version'] as int
+              : null;
       final size = await File(path).length().catchError((Object _) => 0);
       _firmwareBytes = size > 0 ? size : null;
       if (!mounted) return;

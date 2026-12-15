@@ -18,6 +18,9 @@ class RealtekImageHeader {
   final List<int>? uuid, imageSha256;
   final bool? sha256Valid;
 
+  /// True for a raw RTL8762D image (`app.bin`) without the 512-byte MP wrapper.
+  final bool isRawImage;
+
   RealtekImageHeader._(this.status, this.reason,
       {this.tlvs = const {},
       this.binId,
@@ -40,7 +43,8 @@ class RealtekImageHeader {
       this.exeBase,
       this.loadBase,
       this.loadLength,
-      this.imageBase});
+      this.imageBase,
+      this.isRawImage = false});
 
   Map<int, List<int>> get unknownTlvs =>
       Map.unmodifiable(Map.fromEntries(tlvs.entries.where((e) => !{
@@ -61,7 +65,7 @@ class RealtekImageHeader {
     RealtekImageHeader fail(RealtekHeaderStatus s, String message) =>
         RealtekImageHeader._(s, message);
     if (bytes.length < 2 || bytes[0] != 1 || bytes[1] != 0) {
-      return fail(RealtekHeaderStatus.unknown, '未识别的 MP 头');
+      return _parseRawImage(bytes);
     }
     if (bytes.length < 512) return fail(RealtekHeaderStatus.block, 'MP 头截断');
     final data = ByteData.sublistView(bytes);
@@ -241,6 +245,76 @@ class RealtekImageHeader {
         uuid: List.unmodifiable(imageUuid),
         imageSha256: List.unmodifiable(stored),
         sha256Valid: valid);
+  }
+
+  /// The SDK's GCC build writes `app.bin` as a raw 1 KB image header followed
+  /// by the payload. Its layout is the same image header used inside an MP
+  /// wrapper, just at offset 0.
+  static RealtekImageHeader _parseRawImage(Uint8List bytes) {
+    RealtekImageHeader fail(RealtekHeaderStatus s, String message) =>
+        RealtekImageHeader._(s, message, isRawImage: true);
+    if (bytes.length < 1024) {
+      return fail(RealtekHeaderStatus.unknown, '未识别的 MP 头');
+    }
+    final data = ByteData.sublistView(bytes);
+    final ic = bytes[0];
+    final imageId = data.getUint16(4, Endian.little);
+    final crc = data.getUint16(6, Endian.little);
+    final payload = data.getUint32(8, Endian.little);
+    const parts = {9: 'RTL8762D', 5: 'RTL8762C'};
+    if (!parts.containsKey(ic) || imageId < 0x2790 || imageId >= 0x279a) {
+      return fail(RealtekHeaderStatus.unknown, '未识别的 MP 头');
+    }
+    if (payload + 1024 != bytes.length) {
+      return fail(RealtekHeaderStatus.block, 'payload_len 与文件长度不一致');
+    }
+    final imageUuid = bytes.sublist(12, 28);
+    final stored = bytes.sublist(372, 404);
+    bool valid = false;
+    if (crc == 0) {
+      final digest = sha256.convert([
+        ...bytes.sublist(12, 372),
+        ...bytes.sublist(404, 752),
+        ...bytes.sublist(1008, 1024 + payload)
+      ]).bytes;
+      valid = ListEquality.equal(stored, digest);
+    }
+    String asciiField(List<int> b) =>
+        ascii.decode(b.takeWhile((v) => v != 0).toList(), allowInvalid: true);
+    final status = crc != 0
+        ? RealtekHeaderStatus.unknown
+        : valid
+            ? RealtekHeaderStatus.pass
+            : RealtekHeaderStatus.block;
+    return RealtekImageHeader._(
+        status,
+        crc != 0
+            ? 'CRC16 模式暂不支持'
+            : valid
+                ? '原生 app.bin SHA-256 校验通过'
+                : '原生 app.bin SHA-256 不匹配',
+        binId: 0,
+        version: data.getUint32(0x60, Endian.little),
+        imageId: imageId,
+        flashAddress: data.getUint32(40, Endian.little),
+        imageSize: bytes.length,
+        dataLength: bytes.length,
+        partNumber: parts[ic],
+        icType: ic,
+        secureVersion: bytes[1],
+        controlFlags: data.getUint16(2, Endian.little),
+        crc16: crc,
+        payloadLength: payload,
+        commitId: data.getUint32(0x64, Endian.little),
+        customerName: asciiField(bytes.sublist(0x68, 0x70)),
+        uuid: List.unmodifiable(imageUuid),
+        imageSha256: List.unmodifiable(stored),
+        sha256Valid: valid,
+        exeBase: data.getUint32(28, Endian.little),
+        loadBase: data.getUint32(32, Endian.little),
+        loadLength: data.getUint32(36, Endian.little),
+        imageBase: data.getUint32(40, Endian.little),
+        isRawImage: true);
   }
 }
 
