@@ -1,4 +1,5 @@
 import '../../providers/ble_provider.dart';
+import '../ota/ota_target.dart';
 import 'jw_gatt_profile.dart';
 
 abstract final class JwScanPolicy {
@@ -44,7 +45,8 @@ abstract final class JwScanPolicy {
               hexQuery;
     }
     return q.isEmpty ||
-        (isDefaultWatchFilter && device.jwCandidate) ||
+        (isDefaultWatchFilter &&
+            (device.jwCandidate || isWristband8762dDevice(device.name))) ||
         device.name.toLowerCase().contains(q) ||
         device.deviceId.toLowerCase().contains(q);
   }

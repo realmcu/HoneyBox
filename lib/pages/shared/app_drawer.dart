@@ -75,11 +75,6 @@ class AppDrawer extends StatelessWidget {
                   onTap: () => _go(context, '/chip-config'),
                 ),
                 _DrawerItem(
-                  icon: Icons.system_update_alt,
-                  label: 'RTL8762D OTA',
-                  onTap: () => _go(context, '/rtl8762d-ota'),
-                ),
-                _DrawerItem(
                   icon: Icons.settings_outlined,
                   label: strings.drawerSettings,
                   onTap: () => _go(context, '/settings'),

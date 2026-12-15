@@ -58,9 +58,10 @@ Future<String> stageWatchRtl87x3gBundledFirmware({
   return file.path;
 }
 
-/// Watch-specific OTA entry. The current Watch is handed over from the normal
-/// BLE connection to a bundled RTL8773G MP image without chip selection or a
-/// second scan; when the run ends the route pops back to the Watch home page.
+/// Watch OTA entry. RTL8773G Watches are handed over from the normal BLE
+/// connection to a bundled MP image; the RTL8762D wristband uses the same
+/// entry but selects its own MP file. When the run ends the route pops back to
+/// the Watch home page.
 class WatchRtl87x3gOtaPage extends ConsumerStatefulWidget {
   final String deviceName;
   final String deviceId;
@@ -85,6 +86,9 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
   String? _ownerApp;
   bool _finishing = false;
   String? _stage;
+  bool _prepared = false;
+
+  bool get _wristband => isWristband8762dDevice(widget.deviceName);
 
   @override
   void initState() {
@@ -99,6 +103,9 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
     // is intentionally released for OTA mode.
     ref.read(otaInProgressProvider.notifier).state = true;
     try {
+      if (_wristband && widget.resourceOta) {
+        throw StateError('8762D 手环没有 UI 资源 OTA');
+      }
       final connected = ref.read(connectedDeviceProvider);
       if (connected == null || connected.deviceId != widget.deviceId) {
         throw StateError('当前连接已变化，请返回 Watch 主页重新进入');
@@ -107,11 +114,16 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
       _isJw = connected.isJw;
       _ownerApp = connected.ownerApp;
       await ref.read(bleNotifierProvider.notifier).disconnect();
-      final path = await stageWatchRtl87x3gBundledFirmware(
-        userData: widget.resourceOta,
-      );
+      final path = _wristband
+          ? null
+          : await stageWatchRtl87x3gBundledFirmware(
+              userData: widget.resourceOta,
+            );
       if (!mounted) return;
-      setState(() => _firmwarePath = path);
+      setState(() {
+        _firmwarePath = path;
+        _prepared = true;
+      });
     } catch (error) {
       if (!mounted) return;
       ref.read(otaInProgressProvider.notifier).state = false;
@@ -203,7 +215,8 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
   Widget build(BuildContext context) {
     if (_error != null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('RTL8773G OTA')),
+        appBar:
+            AppBar(title: Text(_wristband ? 'Wristband OTA' : 'RTL8773G OTA')),
         body: Padding(
           padding: const EdgeInsets.all(24),
           child: Center(
@@ -216,16 +229,15 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
       );
     }
 
-    final path = _firmwarePath;
-    if (path == null) {
-      return const Scaffold(
+    if (!_prepared) {
+      return Scaffold(
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 16),
-              Text('正在准备 Watch 升级'),
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text(_wristband ? '正在准备 Wristband 升级' : '正在准备 Watch 升级'),
             ],
           ),
         ),
@@ -242,11 +254,13 @@ class _WatchRtl87x3gOtaPageState extends ConsumerState<WatchRtl87x3gOtaPage> {
               name: widget.deviceName,
               rssi: 0,
             ),
-            target: OtaTarget.rtl87x3g,
-            initialFirmwarePath: path,
-            initialFirmwareName: widget.resourceOta
-                ? watchRtl87x3gBundledUserDataFirmwareName
-                : watchRtl87x3gBundledFirmwareName,
+            target: _wristband ? OtaTarget.rtl8762d : OtaTarget.rtl87x3g,
+            initialFirmwarePath: _firmwarePath,
+            initialFirmwareName: _wristband
+                ? null
+                : widget.resourceOta
+                    ? watchRtl87x3gBundledUserDataFirmwareName
+                    : watchRtl87x3gBundledFirmwareName,
             autoVerify: !widget.resourceOta,
             onFinished: _handleFinished,
           ),

@@ -7,6 +7,7 @@ import '../../providers/ota_in_progress_provider.dart';
 import '../../providers/watch_bind_provider.dart';
 import '../../providers/watch_model_provider.dart';
 import '../../providers/watch_ota_result_provider.dart';
+import '../../services/ota/ota_target.dart';
 import '../../theme/app_theme.dart';
 import '../shared/app_drawer.dart';
 import '../device/widgets/action_card.dart';
@@ -154,7 +155,9 @@ class _WatchDevicePageState extends ConsumerState<WatchDevicePage>
     return false;
   }
 
-  static List<_ActionItem> _actions(WatchStrings w) => [
+  static List<_ActionItem> _actions(WatchStrings w,
+          {required bool wristband}) =>
+      [
         _ActionItem(
             icon: Icons.palette_outlined,
             title: w.cardFace,
@@ -170,11 +173,13 @@ class _WatchDevicePageState extends ConsumerState<WatchDevicePage>
         _ActionItem(
             icon: Icons.system_update_alt,
             title: w.cardOta,
-            route: '/watch-rtl87x3g-ota'),
-        _ActionItem(
-            icon: Icons.dashboard_customize_outlined,
-            title: w.cardResourceOta,
-            route: '/watch-rtl87x3g-resource-ota'),
+            route: '/watch-rtl87x3g-ota',
+            alwaysAvailable: wristband),
+        if (!wristband)
+          _ActionItem(
+              icon: Icons.dashboard_customize_outlined,
+              title: w.cardResourceOta,
+              route: '/watch-rtl87x3g-resource-ota'),
         _ActionItem(
             icon: Icons.admin_panel_settings_outlined,
             title: w.cardGodMode,
@@ -194,6 +199,7 @@ class _WatchDevicePageState extends ConsumerState<WatchDevicePage>
     final tt = Theme.of(context).textTheme;
     final strings = AppStrings.of(context);
     final watch = strings.watch;
+    final wristband = isWristband8762dDevice(widget.deviceName);
     final bindState = ref.watch(watchBindProvider);
     final modelState = ref.watch(watchModelProvider);
     final otaResult = ref.watch(watchOtaResultProvider);
@@ -323,7 +329,7 @@ class _WatchDevicePageState extends ConsumerState<WatchDevicePage>
                       childAspectRatio: 1.25,
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
-                      children: _actions(watch)
+                      children: _actions(watch, wristband: wristband)
                           .map((a) => ActionCard(
                                 icon: a.icon,
                                 title: a.title,

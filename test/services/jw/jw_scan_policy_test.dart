@@ -75,6 +75,18 @@ void main() {
             query: 'hbox', isDefaultWatchFilter: true, device: hbox),
         isTrue);
   });
+  test('Watch default includes the 8762D wristband', () {
+    final wristband =
+        ScanDevice(deviceId: 'DC:23:54:11:5E:4B', name: 'WB-8762D', rssi: -60);
+    expect(
+        JwScanPolicy.matches(
+            query: 'Watch', isDefaultWatchFilter: true, device: wristband),
+        isTrue);
+    expect(
+        JwScanPolicy.matches(
+            query: 'Watch', isDefaultWatchFilter: false, device: wristband),
+        isFalse);
+  });
   test(
       'late name merges by ID and later empty advertising cannot erase identity or hint',
       () {

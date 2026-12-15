@@ -25,6 +25,7 @@ void main() {
   });
 
   Widget buildPage({
+    String deviceName = 'HoneyBox Watch',
     int? Function(Uint8List)? send,
     DateTime Function()? clock,
     Route<dynamic>? Function(RouteSettings)? onGenerateRoute,
@@ -54,8 +55,8 @@ void main() {
       child: MaterialApp(
         theme: AppTheme.lightTheme,
         onGenerateRoute: onGenerateRoute,
-        home: const WatchDevicePage(
-          deviceName: 'HoneyBox Watch',
+        home: WatchDevicePage(
+          deviceName: deviceName,
           deviceId: 'test-device',
         ),
       ),
@@ -185,6 +186,20 @@ void main() {
     Navigator.of(tester.element(find.text('watch-ota-target'))).pop();
     await tester.pumpAndSettle();
     expect(container.read(otaInProgressProvider), isFalse);
+  });
+
+  testWidgets('wristband uses the Watch OTA entry without a resource card',
+      (tester) async {
+    await tester.pumpWidget(buildPage(deviceName: 'WB-8762D'));
+    await tester.pump();
+
+    expect(find.text('固件 OTA 升级'), findsOneWidget);
+    expect(find.text('UI 资源 OTA'), findsNothing);
+    final ota = tester
+        .widgetList<ActionCard>(find.byType(ActionCard))
+        .singleWhere((card) => card.title == '固件 OTA 升级');
+    expect(ota.enabled, isTrue);
+    expect(ota.onTap, isNotNull);
   });
 
   testWidgets('opens UI resource OTA without using the bundled App image',
