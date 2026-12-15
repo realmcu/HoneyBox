@@ -34,6 +34,11 @@ class AppLauncherPage extends ConsumerWidget {
           onPressed: () => runUpdateCheck(context),
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.developer_board),
+            tooltip: 'RTL8762D OTA',
+            onPressed: () => Navigator.pushNamed(context, '/rtl8762d-ota'),
+          ),
           // Language lives here rather than inside the dashboard: it now drives
           // both this app and the native dashboard, so it belongs one level up.
           // Windows 的"语言"图标是「A 文」这种字形，Material 里对应 translate。
