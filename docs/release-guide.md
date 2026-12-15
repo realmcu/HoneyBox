@@ -89,6 +89,42 @@ tag 命名固定为 `vX.Y.Z`（带 `v` 前缀），客户端会去掉 `v` 再比
 > 注：GitHub Release 会附带 Windows 构建的一批散文件（`.dll` / `.dat` 等），其中只有
 > `HoneyBox.apk` 一个 `.apk`，客户端能正确选中它。
 
+## 3.5 资源包（ebadge-assets-pack.zip）
+
+CI 在 `release` job 里用 `tool/pack_assets.py` 把 `assets/fonts` + `assets/example`
+打成一个整包 `ebadge-assets-pack.zip`，与 APK 一起挂到同一个 Release，并在 body 末尾写入：
+
+```
+EBADGE-ASSETS: pack=<N> minApp=<X.Y.Z> channel=stable sha256=<zip 的 sha256>
+```
+
+- **字体不进 APK**：仓库里的副本在 `assets/pack/fonts/`（pubspec 不引用，只被资源包打包）；
+  页面按内容做子集化时从**已下载的资源包**取字体，没装就提示去下载。
+- 版本号唯一来源是仓库里的 `assets/ebadge_pack_version.txt`（改资源就 +1；发版时与
+  App 版本一起升，`minApp` 由 CI 自动填成该 tag 的版本号）；
+- 资产名固定 `ebadge-assets-pack.zip`，客户端按 body 那行判断版本，不靠文件名；
+- **Gitee 侧**：建 Release 时连同 `ebadge-assets-pack.zip` 一起上传，并把同一行
+  `EBADGE-ASSETS:` 贴进 body（客户端两个源用同一套解析）。
+
+**调试（不走 Gitee）**：建一个 GitHub **pre-release**（如 tag `assets-v2-rc1`），挂
+`ebadge-assets-pack.zip`、body 写 `channel=dev` 那一行，然后
+`flutter run --dart-define=ASSET_TAG=assets-v2-rc1`。`releases/latest` 不会返回
+pre-release，所以线上用户不受影响。也可 `--dart-define=ASSET_BASE_URL=http://127.0.0.1:8080/`
+指向本地目录（配 `adb reverse tcp:8080 tcp:8080`）。
+
+### 3.6 客户端取元信息的限额与缓存
+
+`api.github.com` 未认证限额 **60 次/小时（按出口 IP）**：公司 NAT 下多人共享一个 IP，
+"每次进 eBadge 都查一次"很容易打满 403。客户端因此：
+
+- **进 eBadge 只查本地**（是否已装），不联网；远端版本只在用户打开「资源包」页时才查；
+- **源可选 GitHub / Gitee**（资源包页顶部的 chip，默认 GitHub）：正式包两边都会发布，
+  客户端按选择去对应源查 `releases/latest`；**调试 tag 只对 GitHub 生效**；
+- 远端描述缓存 **30 分钟**（`appSupport/ebadge_assets/remote.json`），过期才请求；
+- 请求失败（限流/断网）时**退回旧缓存**，页面不报错；
+- 调试源（`ASSET_TAG` / `ASSET_BASE_URL`）**不走缓存**，改完立刻生效；
+- 资产本身走 `objects.githubusercontent.com` 直链，**不受该配额影响**。
+
 ## 4. 手动上传 APK 到 Gitee（常规必需步骤）
 
 CI 不再自动传，需手动完成，否则选「从 Gitee 更新」的用户检测不到新版。

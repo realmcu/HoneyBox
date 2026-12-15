@@ -40,6 +40,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,11 +87,13 @@ import com.example.map1.ui.theme.Map1Theme
 class AddBleDeviceActivity : ComponentActivity() {
 
     private lateinit var scanner: VehicleDeviceScanner
+    private lateinit var classicScanner: ClassicMeterScanner
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LanguagePreference.ensureLoaded(this)
         scanner = VehicleDeviceScanner(applicationContext)
+        classicScanner = ClassicMeterScanner(applicationContext)
         enableEdgeToEdge()
         setContent {
             Map1Theme {
@@ -98,6 +101,7 @@ class AddBleDeviceActivity : ComponentActivity() {
                     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                         AddDeviceScreen(
                             scanner = scanner,
+                            classicScanner = classicScanner,
                             onClose = { finish() },
                             modifier = Modifier
                                 .padding(innerPadding)
@@ -113,6 +117,7 @@ class AddBleDeviceActivity : ComponentActivity() {
         // Keep the radio quiet while the page is not visible; the page restarts
         // scanning from its own refresh action / re-entry.
         scanner.stop()
+        classicScanner.stop()
         super.onStop()
     }
 }
@@ -288,6 +293,7 @@ internal class VehicleDeviceScanner(context: Context) {
 @Composable
 private fun AddDeviceScreen(
     scanner: VehicleDeviceScanner,
+    classicScanner: ClassicMeterScanner,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -299,6 +305,12 @@ private fun AddDeviceScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var scanNonce by remember { mutableStateOf(0) }
     var connecting by remember { mutableStateOf<String?>(null) }
+    // Classic (SPP) tab: a BT-only peer has no BLE advertisement to filter, so
+    // the page falls back to an inquiry and remembers the picked MAC for
+    // MapHomeActivity, which builds an SPP-only transport from it.
+    var classicMode by remember { mutableStateOf(false) }
+    var classicDevices by remember { mutableStateOf<List<ClassicMeter>>(emptyList()) }
+    var classicScanning by remember { mutableStateOf(false) }
 
     DisposableEffect(scanner) {
         scanner.onDevices = { devices = it }
@@ -312,11 +324,29 @@ private fun AddDeviceScreen(
         }
     }
 
-    LaunchedEffect(showAll, scanNonce) {
+    DisposableEffect(classicScanner) {
+        classicScanner.onDevices = { classicDevices = it }
+        classicScanner.onScanning = { classicScanning = it }
+        onDispose {
+            classicScanner.onDevices = null
+            classicScanner.onScanning = null
+            classicScanner.stop()
+        }
+    }
+
+    LaunchedEffect(showAll, scanNonce, classicMode) {
         error = null
         connecting = null
-        if (!scanner.start(showAll)) {
-            error = strings.cannotStartScan
+        if (classicMode) {
+            scanner.stop()
+            if (!classicScanner.start()) {
+                error = strings.cannotStartScan
+            }
+        } else {
+            classicScanner.stop()
+            if (!scanner.start(showAll)) {
+                error = strings.cannotStartScan
+            }
         }
     }
 
@@ -335,6 +365,9 @@ private fun AddDeviceScreen(
         if (connecting != null) return
         connecting = device.address
         scanner.stop()
+        // BLE tab selection: forget the classic meter so the cast transport is
+        // chosen by the page of origin (BLE here, SPP on the classic tab).
+        ClassicMeterStore.clear(context)
         // Only the MAC is needed to connect; the QR path gets model/SN from the
         // QR payload, so reuse the advertised name — or the payload model code
         // when SCAN_RSP has not arrived yet — as the display model.
@@ -349,6 +382,25 @@ private fun AddDeviceScreen(
                 apkUrl = "",
             ),
         )
+        onClose()
+    }
+
+    fun connectClassic(meter: ClassicMeter) {
+        if (connecting != null) return
+        connecting = meter.address
+        classicScanner.stop()
+        // Remembered for MapHomeActivity, which builds an SPP-only transport from
+        // it. The bond is requested *here* rather than when the socket opens:
+        // Android's bond flow (page + SDP + LMP) takes several seconds, so doing
+        // it at selection means the PIN dialog is already dealt with by the time
+        // the home screen connects.
+        ClassicMeterStore.save(context, meter.address, meter.name)
+        runCatching {
+            val adapter = (context.getSystemService(android.bluetooth.BluetoothManager::class.java))
+                ?.adapter
+            adapter?.getRemoteDevice(meter.address)?.createBond()
+        }
+        VehicleBleManager.disconnect()
         onClose()
     }
 
@@ -390,7 +442,27 @@ private fun AddDeviceScreen(
                 .fillMaxSize()
                 .padding(contentPadding),
         ) {
-            RuleHint(showAll = showAll)
+            // Transport tabs live here, not in the app bar: five actions there
+            // squeezed the title until it wrapped one character per line.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = !classicMode,
+                    onClick = { classicMode = false },
+                    label = { Text(strings.transportBle) },
+                )
+                FilterChip(
+                    selected = classicMode,
+                    onClick = { classicMode = true },
+                    label = { Text(strings.transportClassic) },
+                )
+            }
+
+            RuleHint(showAll = showAll, classicMode = classicMode)
 
             val failure = error
             when {
@@ -400,6 +472,23 @@ private fun AddDeviceScreen(
                         scanNonce++
                     },
                 )
+
+                classicMode -> {
+                    // Same contract as the BLE tab: only the projection meter is
+                    // listed unless "show all" is on. Android exposes no classic
+                    // EIR, so the name prefix is the only admission rule.
+                    val visible = if (showAll) {
+                        classicDevices
+                    } else {
+                        classicDevices.filter { it.isProjectionMeter() }
+                    }
+                    ClassicList(
+                        devices = visible,
+                        scanning = classicScanning,
+                        connecting = connecting,
+                        onClick = ::connectClassic,
+                    )
+                }
 
                 devices.isEmpty() -> EmptyState(scanning = scanning, showAll = showAll)
 
@@ -423,11 +512,16 @@ private fun AddDeviceScreen(
 }
 
 @Composable
-private fun RuleHint(showAll: Boolean) {
+private fun RuleHint(showAll: Boolean, classicMode: Boolean) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
     Text(
-        text = if (showAll) strings.ruleHintShowAll else strings.ruleHintFiltered,
+        text = when {
+            classicMode && showAll -> strings.classicRuleShowAll
+            classicMode -> strings.classicRuleFiltered
+            showAll -> strings.ruleHintShowAll
+            else -> strings.ruleHintFiltered
+        },
         style = MaterialTheme.typography.bodySmall,
         color = if (showAll) colorScheme.error else colorScheme.outline,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -519,6 +613,98 @@ private fun DeviceRow(
             } else {
                 Button(onClick = onClick) { Text(strings.connect) }
             }
+        }
+    }
+}
+
+/** Classic (SPP) results: name + MAC only, since there is no advertisement. */
+@Composable
+private fun ClassicList(
+    devices: List<ClassicMeter>,
+    scanning: Boolean,
+    connecting: String?,
+    onClick: (ClassicMeter) -> Unit,
+) {
+    if (devices.isEmpty()) {
+        ClassicEmptyState(scanning = scanning)
+        return
+    }
+    val strings = LocalAppStrings.current
+    val colorScheme = MaterialTheme.colorScheme
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(devices, key = { it.address }) { meter ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = connecting == null) { onClick(meter) },
+                colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            // A classic inquiry result may have no EIR name yet;
+                            // the MAC is then the only stable label.
+                            text = meter.name.ifBlank { meter.address },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = meter.address,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    if (connecting == meter.address) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Button(onClick = { onClick(meter) }) { Text(strings.connect) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClassicEmptyState(scanning: Boolean) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        if (scanning) {
+            CircularProgressIndicator()
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(strings.classicScanning, style = MaterialTheme.typography.bodyLarge)
+        } else {
+            Text(strings.classicNone, style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = strings.notScanningHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = colorScheme.outline,
+            )
         }
     }
 }

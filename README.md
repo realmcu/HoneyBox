@@ -1,6 +1,6 @@
 # HoneyBox
 
-HoneyBox 是一款基于 Flutter 开发的内部设备调试工具，面向电子胸牌等硬件的连接、内容制作、文件传输和功能验证。项目目前支持 Android 与 Windows，主要通过 BLE 与设备通信；Android 还提供本地热点配网和 WiFi 视频通道。
+HoneyBox 是一款基于 Flutter 开发的内部设备调试工具，面向电子徽章/工牌等硬件的连接、内容制作、文件传输和功能验证。项目目前支持 Android 与 Windows，主要通过 BLE 与设备通信；Android 还提供本地热点配网和 WiFi 视频通道。
 
 > 本项目仅用于研发和调试，不作为商业产品发布。
 

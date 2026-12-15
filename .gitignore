@@ -97,6 +97,9 @@ coverage/
 # Local design and implementation notes
 /docs/superpowers/
 
+# 本地协议核对笔记（roy_note/ebadge 等），只留本机，不进版本库。
+/roy_note/
+
 # Misc
 .DS_Store
 *.log

@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -13,6 +12,7 @@ import '../../services/image_bin.dart';
 import '../../services/image_jpeg.dart';
 import '../../services/raster.dart';
 import '../../services/resource_pack.dart';
+import '../../services/resource_pack_service.dart';
 import '../../services/l2_file_transfer.dart';
 import '../../services/file_cache.dart';
 import '../shared/cache_ui.dart';
@@ -115,6 +115,9 @@ class _ImagePageState extends ConsumerState<ImagePage> {
   Uint8List? _cacheBytes;
   bool get _cacheMode => _cacheEntry != null;
 
+  /// 示例素材（资源包里的 PNG）：路径 → 字节。空 = 没装资源包。
+  Map<String, Uint8List> _exampleBytes = const {};
+
   @override
   void initState() {
     super.initState();
@@ -124,6 +127,15 @@ class _ImagePageState extends ConsumerState<ImagePage> {
     // page's provider subscription — leaking a defunct listener that then
     // crashes on the next state write (markNeedsBuild on a defunct element).
     _transfer = ref.read(transferProgressProvider.notifier);
+    _loadExamples();
+  }
+
+  /// 示例素材来自「资源包」，不随 APK 打包 —— 没装就保持空表，界面上留空并
+  /// 给下载入口（见 ExampleStripSection）。
+  Future<void> _loadExamples() async {
+    final loaded = await ExampleAssets.load(ExampleAssets.images);
+    if (!mounted) return;
+    setState(() => _exampleBytes = loaded);
   }
 
   @override
@@ -226,9 +238,11 @@ class _ImagePageState extends ConsumerState<ImagePage> {
   Future<void> _loadExampleImage(String assetPath) async {
     if (_isSending) return;
     try {
-      final data = await rootBundle.load(assetPath);
-      final bytes =
-          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final bytes = _exampleBytes[assetPath] ??
+          await ResourcePackService.loadAsset(assetPath);
+      if (bytes == null) {
+        throw '资源包未下载（示例素材在资源包里）';
+      }
       final decoded = await decodeUiImage(bytes);
       if (!mounted) {
         decoded.dispose();
@@ -638,25 +652,20 @@ class _ImagePageState extends ConsumerState<ImagePage> {
   }
 
   // A horizontal strip of round example thumbnails under the preview; tapping
-  // one loads that bundled image directly.
+  // one loads that image directly. 素材在资源包里 —— 没装就显示空态 + 下载入口。
   Widget _buildExamples(ThemeData theme, ColorScheme cs,
       {required bool enabled}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('示例', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 8),
-        ExampleStrip(
-          count: ExampleAssets.images.length,
-          enabled: enabled,
-          thumbBuilder: (i) => Image.asset(
-            ExampleAssets.images[i],
-            fit: BoxFit.cover,
-            cacheWidth: 120,
-          ),
-          onTap: (i) => _loadExampleImage(ExampleAssets.images[i]),
-        ),
-      ],
+    return ExampleStripSection(
+      paths: ExampleAssets.images
+          .where(_exampleBytes.containsKey)
+          .toList(growable: false),
+      enabled: enabled,
+      thumbBuilder: (path) => Image.memory(
+        _exampleBytes[path]!,
+        fit: BoxFit.cover,
+        cacheWidth: 120,
+      ),
+      onTap: _loadExampleImage,
     );
   }
 

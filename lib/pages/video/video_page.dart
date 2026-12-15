@@ -135,6 +135,12 @@ class _VideoPageState extends ConsumerState<VideoPage> {
   Uint8List? _cacheBytes;
   bool get _cacheMode => _cacheEntry != null;
 
+  /// 资源包里的示例素材。GIF 的字节直接拿来画缩略图；视频只记"在不在"，
+  /// 首帧要落地成临时文件才画得出，没必要整段读进内存。
+  /// 两个都空 = 没装资源包，示例区留空并给下载入口。
+  Map<String, Uint8List> _exampleGifBytes = const {};
+  List<String> _exampleVideoPaths = const [];
+
   // Motion preview. Real videos play the original through [_player] (native
   // MediaPlayer → Flutter texture). GIFs (which MediaPlayer can't play) fall
   // back to a short set of downscaled frames cycled by [_playTimer]. Both are
@@ -162,6 +168,18 @@ class _VideoPageState extends ConsumerState<VideoPage> {
     // page's provider subscription — leaking a defunct listener that then
     // crashes on the next state write (markNeedsBuild on a defunct element).
     _transfer = ref.read(transferProgressProvider.notifier);
+    _loadExamples();
+  }
+
+  /// 示例素材来自「资源包」：没装就保持空表，界面上留空并给下载入口。
+  Future<void> _loadExamples() async {
+    final gifs = await ExampleAssets.load(ExampleAssets.gifs);
+    final videos = await ExampleAssets.existing(ExampleAssets.videos);
+    if (!mounted) return;
+    setState(() {
+      _exampleGifBytes = gifs;
+      _exampleVideoPaths = videos;
+    });
   }
 
   @override
@@ -1036,34 +1054,34 @@ class _VideoPageState extends ConsumerState<VideoPage> {
   // one loads that bundled video / GIF directly.
   Widget _buildExamples(ThemeData theme, ColorScheme cs,
       {required bool enabled}) {
-    final items = [...ExampleAssets.gifs, ...ExampleAssets.videos];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('示例', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 8),
-        ExampleStrip(
-          count: items.length,
-          enabled: enabled,
-          thumbBuilder: (i) {
-            final path = items[i];
-            if (path.toLowerCase().endsWith('.gif')) {
-              return Image.asset(path, fit: BoxFit.cover, cacheWidth: 120);
-            }
-            return VideoExampleThumbnail(
-              key: ValueKey(path),
-              sourceKey: path,
-              load: () => _loadExampleThumbnail(path),
-            );
-          },
-          onTap: (i) => _loadExampleVideo(items[i]),
-        ),
-      ],
+    final items = <String>[
+      ...ExampleAssets.gifs.where(_exampleGifBytes.containsKey),
+      ..._exampleVideoPaths,
+    ];
+    return ExampleStripSection(
+      paths: items,
+      enabled: enabled,
+      thumbBuilder: (path) {
+        if (path.toLowerCase().endsWith('.gif')) {
+          return Image.memory(
+            _exampleGifBytes[path]!,
+            fit: BoxFit.cover,
+            cacheWidth: 120,
+          );
+        }
+        return VideoExampleThumbnail(
+          key: ValueKey(path),
+          sourceKey: path,
+          load: () => _loadExampleThumbnail(path),
+        );
+      },
+      onTap: _loadExampleVideo,
     );
   }
 
   Future<ui.Image> _loadExampleThumbnail(String assetPath) async {
     final file = await materializeAsset(assetPath);
+    if (file == null) throw StateError('资源包里没有 $assetPath');
     final thumbnail = await _mediaGate.run(
       () => _converter.getVideoThumbnail(file.path),
       priority: MediaTaskPriority.background,
@@ -1078,6 +1096,7 @@ class _VideoPageState extends ConsumerState<VideoPage> {
     if (_isBusy) return;
     try {
       final file = await materializeAsset(assetPath);
+      if (file == null) throw '资源包未下载（示例素材在资源包里）';
       final size = await file.length();
       await _loadMedia(
         path: file.path,

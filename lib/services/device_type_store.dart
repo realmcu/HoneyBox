@@ -1,6 +1,6 @@
 // device_type_store.dart
 //
-// 设备类型(Demo / Mi)以及「设备 → 类型」的绑定记忆。
+// 设备类型(Demo / Xpy)以及「设备 → 类型」的绑定记忆。
 //
 // 为什么要记绑定:同一个工位上来回连的常常是不同的样机,而两类设备能用的功能
 // 完全不一样 —— 每换一台就手动切一次类型,漏切的结果是点进一台机器根本没有的
@@ -25,8 +25,8 @@ enum DeviceType {
   /// 默认类型。没绑过、绑定认不出、读取失败,一律落回它。
   demo('Demo'),
 
-  /// 小米(私有协议方向)样机。
-  mi('Mi');
+  /// 新帕元(私有协议方向)样机。
+  xpy('Xpy');
 
   const DeviceType(this.label);
   final String label;
@@ -34,12 +34,20 @@ enum DeviceType {
   /// 按 [name] 反查,认不出退回 [demo]。
   ///
   /// 存的是名字而不是序号:枚举里插一项就会让旧文件里的序号指向另一个类型,
-  /// 而「我明明选的是 Mi」这种偏差在界面上看不出来(卡片变了,但没人会想到是
+  /// 而「我明明选的是 Xpy」这种偏差在界面上看不出来(卡片变了,但没人会想到是
   /// 存盘格式错位)。
-  static DeviceType byName(String? name) => DeviceType.values.firstWhere(
-        (t) => t.name == name,
-        orElse: () => DeviceType.demo,
-      );
+  ///
+  /// 脱敏改名之前的 `mi` 仍然认作 [xpy]:老版本存下的绑定关系要是读不出来,
+  /// 升级一次 App 之后那几台设备会悄悄退回 Demo —— 卡片全变了,而没有任何提示。
+  static const String legacyXpyName = 'mi';
+
+  static DeviceType byName(String? name) {
+    if (name == legacyXpyName) return DeviceType.xpy;
+    return DeviceType.values.firstWhere(
+      (t) => t.name == name,
+      orElse: () => DeviceType.demo,
+    );
+  }
 }
 
 /// 把 `{deviceId: typeName}` 这层 JSON 解成绑定表。
@@ -52,7 +60,10 @@ Map<String, DeviceType> decodeDeviceTypeBindings(Object? raw) {
   raw.forEach((key, value) {
     // 空键(以及非字符串的键)不认:它会把所有没有 id 的设备并成同一条记录。
     if (key is! String || key.isEmpty || value is! String) return;
-    if (!DeviceType.values.any((t) => t.name == value)) return;
+    if (!DeviceType.values.any((t) => t.name == value) &&
+        value != DeviceType.legacyXpyName) {
+      return;
+    }
     out[key] = DeviceType.byName(value);
   });
   return out;
@@ -114,6 +125,16 @@ class DeviceTypeBindingStore {
     }
     _cache = bindings;
     return bindings;
+  }
+
+  /// 这台设备**绑过**的类型;没绑过返回 null。
+  ///
+  /// 与 [typeFor] 的区别只在"没绑过"这一种情形：调用方要区分「用户给它选过
+  /// Demo」和「从没选过、该用默认档」时用这个（例如设备设置页的空档位）。
+  static Future<DeviceType?> boundTypeFor(String deviceId) async {
+    if (deviceId.isEmpty) return null;
+    final bindings = await _bindings();
+    return bindings[deviceId];
   }
 
   /// 这台设备上次绑定的类型;没绑过(或 [deviceId] 为空)返回 [DeviceType.demo]。

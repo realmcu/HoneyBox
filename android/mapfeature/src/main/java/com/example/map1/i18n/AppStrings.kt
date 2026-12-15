@@ -53,6 +53,18 @@ interface AppStrings {
     fun bleNaviReady(modelId: String): String
     fun bleDisconnected(address: String): String
 
+    /** Status-line form for a classic (SPP) meter: picked, no BLE link by design. */
+    fun classicMeterSelected(address: String): String
+
+    /** Classic meter whose link could not be opened (meter off, pairing failed…). */
+    fun classicMeterFailed(address: String): String
+
+    /** Classic meter with a live SPP link. */
+    fun classicMeterConnected(address: String): String
+
+    /** Classic meter that was connected and then went away (powered off, range). */
+    fun classicMeterDisconnected(address: String): String
+
     /** Status-line form: "BLE meter: <reason>". */
     fun bleError(error: BleError): String
 
@@ -91,9 +103,11 @@ interface AppStrings {
     val presetLabel: String
     fun zoomLabel(dpi: Int): String
     val startBleCasting: String
+    val startClassicCasting: String
     val startWifiCasting: String
     val startPreviewCasting: String
     val endBleCasting: String
+    val endClassicCasting: String
     val endVirtualNavi: String
 
     // ── Cast preview window ─────────────────────────────────────────────────
@@ -183,6 +197,15 @@ interface AppStrings {
 
     val addDeviceTitle: String
     val showAllLabel: String
+
+    /** Transport tabs on the add-device page. */
+    val transportBle: String
+    val transportClassic: String
+    val classicScanHint: String
+    val classicRuleFiltered: String
+    val classicRuleShowAll: String
+    val classicScanning: String
+    val classicNone: String
     val ruleHintShowAll: String
     val ruleHintFiltered: String
     val scanningNearbyDevices: String

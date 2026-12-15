@@ -30,8 +30,9 @@ const List<AppEntry> kAppCatalog = <AppEntry>[
   AppEntry(
     id: AppId.ebadge,
     title: 'eBadge',
-    subtitle: '电子胸牌调试与内容管理',
-    icon: Icons.badge_outlined,
+    subtitle: '电子徽章/工牌调试与内容管理',
+    // 圆形徽章（勋章形）而不是方形工牌 glyph —— eBadge 的形态就是圆屏徽章。
+    icon: Icons.workspace_premium,
     accent: Color(0xFF19519C),
     deviceFilter: 'eBadge',
     implemented: true,

@@ -8,6 +8,7 @@ import '../../services/app_settings.dart';
 import '../../services/file_cache.dart';
 import '../launcher/app_catalog.dart';
 import '../shared/file_send_layout.dart';
+import '../shared/update_flow.dart';
 
 /// 设置 — application preferences. Currently the local send-cache: a size cap
 /// (adjustable 5–50 MB) and an entry into the cache-management list.
@@ -78,6 +79,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
             _debugModeCard(theme, cs, settings),
           ],
+          // ── 应用：原先挂在启动页右上角溢出菜单里的两项，收到设置里 ──
+          const SizedBox(height: 20),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(strings.settingsSectionApp,
+                style: theme.textTheme.titleSmall?.copyWith(color: cs.primary)),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.memory),
+              title: Text(strings.menuChipConfig),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.pushNamed(context, '/chip-config'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.system_update_alt),
+              title: Text(strings.menuCheckUpdate),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => runUpdateCheck(context),
+            ),
+          ),
         ],
       ),
     );

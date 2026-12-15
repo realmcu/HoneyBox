@@ -61,6 +61,38 @@ void main() {
     expect(UpdateService.pickApkUrl(assets), 'https://x/HoneyBox.apk');
   });
 
+  group('declared APK digest', () {
+    const apkSha =
+        '6924d5149a46b22b42edf2200a0e6fba7b3355341b16662047e4c8409c188975';
+    const packSha =
+        'c301830900f36c9c10c2b85382096c2f176c068aafd29b01699b318d53b2507a';
+
+    test('reads the APK digest the notes declare', () {
+      expect(
+        UpdateService.parseDeclaredSha256('修复若干问题\n\nSHA-256: $apkSha\n'),
+        apkSha,
+      );
+    });
+
+    test('ignores the resource-pack digest on the EBADGE-ASSETS line', () {
+      // v0.8.24 的 notes 就是这样：唯一一处 sha256 属于资源包，拿它校验 APK
+      // 会让每次升级都报「安装包校验失败」。
+      const notes = '### Downloads\n\n'
+          'EBADGE-ASSETS: pack=2 minApp=0.8.24 channel=stable sha256=$packSha\n';
+      expect(UpdateService.parseDeclaredSha256(notes), '');
+    });
+
+    test('prefers the APK digest when both lines are present', () {
+      const notes = 'SHA-256: $apkSha\n\n'
+          'EBADGE-ASSETS: pack=2 minApp=0.8.24 channel=stable sha256=$packSha\n';
+      expect(UpdateService.parseDeclaredSha256(notes), apkSha);
+    });
+
+    test('accepts the `sha256 = <hex>` spelling', () {
+      expect(UpdateService.parseDeclaredSha256('sha256 = $apkSha'), apkSha);
+    });
+  });
+
   test('builds the correct latest-release API url per source', () {
     expect(
       UpdateService.latestReleaseApi(UpdateSource.github),

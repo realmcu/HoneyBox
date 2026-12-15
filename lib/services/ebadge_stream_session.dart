@@ -48,7 +48,12 @@ class EBadgeStreamSession {
     required this.wifi,
     EBadgeStreamTransport? tcp,
     this.onStage,
+    this.onCameraRemote,
   }) : tcp = tcp ?? EBadgeStreamTransport();
+
+  /// 设备圆屏遥控（0x05）：1 拍照 / 2 倒计时（**设备本地武装，从不上行**）/
+  /// 3 开始录像 / 4 停止录像 / 5 退出同屏。调试台据此在界面上回显并按需触发。
+  final void Function(int cmd)? onCameraRemote;
 
   final EBadgeLink link;
 
@@ -123,8 +128,15 @@ class EBadgeStreamSession {
     // 设备任何阶段失败都走 0x16 FAIL(§6.4),整个会话期间都要盯着。
     final failed = Completer<EBadgeTransferFail>();
     _failSub = link.frames
-        .where((f) => f.cmd == EBadgeCmd.d2hTransferFail)
+        .where((f) =>
+            f.cmd == EBadgeCmd.d2hTransferFail ||
+            f.cmd == EBadgeCmd.d2hCtrlCamera)
         .listen((f) {
+      if (f.cmd == EBadgeCmd.d2hCtrlCamera) {
+        final c = EBadgeCameraRemote.parse(f);
+        if (c != null) onCameraRemote?.call(c.cmd);
+        return;
+      }
       final p = EBadgeTransferFail.parse(f);
       if (p == null) return;
       if (!failed.isCompleted) failed.complete(p);
@@ -248,11 +260,14 @@ class EBadgeStreamSession {
   }) async {
     // ── 1. 0x08 OFFER ──────────────────────────────────────────────────
     _to(EBadgeStreamStage.waitDecision, '等待设备自检并回复');
-    final offer = EBadgeRequest.jpgStreamOffer(
-      name: name,
-      fps: requestedFps,
-    );
-    if (!await link.send(offer, '$name JPEG_STREAM fps=$requestedFps')) {
+    // NAME 现在是可选字段：存在必须是 16B 原始 MD5，设备只把它打进日志。
+    // 调试台没有「源文件」这个概念，索性不发。
+    final offer = EBadgeRequest.jpgStreamOffer(fps: requestedFps);
+    final windowNote = (requestedFps < kEBadgeStreamFpsMin ||
+            requestedFps > kEBadgeStreamFpsMax)
+        ? '（超设备窗口 $kEBadgeStreamFpsMin..$kEBadgeStreamFpsMax，会走协商）'
+        : '';
+    if (!await link.send(offer, 'JPEG_STREAM fps=$requestedFps$windowNote')) {
       return '0x08 OFFER 发送失败';
     }
 

@@ -51,16 +51,16 @@ void main() {
     expect(find.widgetWithText(AppBar, '选择应用'), findsOneWidget);
   });
 
-  testWidgets('主页面菜单只显示全局功能', (tester) async {
+  // 信息架构调整后：设置收到左上角，语言留在右上角，原来的溢出菜单（芯片配置/
+  // 检查更新）搬进了设置页 —— 主页面不再有第二个菜单按钮。
+  testWidgets('左上角是检查更新，右上角是语言入口', (tester) async {
     await tester.pumpWidget(wrap(const AppLauncherPage()));
+    await tester.pump();
 
-    await tester.tap(find.byType(PopupMenuButton<String>));
-    await tester.pumpAndSettle();
-
-    expect(find.text('芯片配置'), findsOneWidget);
-    expect(find.text('检查更新'), findsOneWidget);
-    expect(find.text('设置'), findsNothing);
-    expect(find.text('缓存管理'), findsNothing);
+    expect(find.byIcon(Icons.system_update_alt), findsOneWidget);
+    expect(find.byIcon(Icons.translate), findsOneWidget);
+    expect(find.byType(PopupMenuButton<String>), findsNothing);
+    expect(find.text('芯片配置'), findsNothing);
   });
 
   testWidgets('connected app is visible on its launcher card', (tester) async {

@@ -31,6 +31,12 @@ object ZhHansStrings : AppStrings {
     override fun bleConnected(modelId: String, address: String) = "BLE 仪表：已连接 $modelId ($address)"
     override fun bleNaviReady(modelId: String) = "BLE 仪表：投屏就绪 $modelId"
     override fun bleDisconnected(address: String) = "BLE 仪表：$address 已断开"
+    override fun classicMeterSelected(address: String) =
+        "经典蓝牙仪表：$address（开始投屏时建立连接）"
+    override fun classicMeterFailed(address: String) =
+        "经典蓝牙仪表：$address（连接失败，点「+ 连接」重试）"
+    override fun classicMeterConnected(address: String) = "经典蓝牙仪表：$address（已连接）"
+    override fun classicMeterDisconnected(address: String) = "经典蓝牙仪表：$address（已断开）"
     override fun bleError(error: BleError) = "BLE 仪表：${bleErrorText(error)}"
 
     override fun bleErrorText(error: BleError) = when (error) {
@@ -85,9 +91,11 @@ object ZhHansStrings : AppStrings {
     override val presetLabel = "预设"
     override fun zoomLabel(dpi: Int) = "导航 UI 缩放：$dpi（越大 UI 越小，160=原始）"
     override val startBleCasting = "BLE 投屏"
+    override val startClassicCasting = "经典蓝牙投屏"
     override val startWifiCasting = "开始虚拟屏导航 (WiFi)"
     override val startPreviewCasting = "开始虚拟屏导航 (仅预览)"
     override val endBleCasting = "结束 BLE 投屏"
+    override val endClassicCasting = "结束经典蓝牙投屏"
     override val endVirtualNavi = "结束虚拟屏导航"
 
     override val previewDescription = "投屏 JPG 预览"
@@ -225,6 +233,13 @@ object ZhHansStrings : AppStrings {
 
     override val addDeviceTitle = "添加设备"
     override val showAllLabel = "显示全部"
+    override val transportBle = "低功耗"
+    override val transportClassic = "经典"
+    override val classicScanHint = "经典蓝牙（SPP）仪表：配对 PIN 为 1234，无需低功耗蓝牙。"
+    override val classicRuleFiltered = "仅显示名称为 HMI-… 的经典蓝牙仪表。"
+    override val classicRuleShowAll = "已显示全部经典蓝牙设备。仅用于排查。"
+    override val classicScanning = "正在搜索经典蓝牙仪表…"
+    override val classicNone = "没有找到经典蓝牙仪表"
     override val ruleHintShowAll = "已显示全部广播设备。仅用于排查：不符合过滤规则的设备也会出现在列表里。"
     override val ruleHintFiltered =
         "仅显示广播中含 HMIS 服务（484D4953…）或 Realtek 厂商 ID（0x005D）的设备。"

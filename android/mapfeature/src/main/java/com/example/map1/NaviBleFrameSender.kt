@@ -1,8 +1,10 @@
 package com.example.map1
 
 import android.util.Log
+import com.example.map1.navi.NaviBleTransport
 import com.example.map1.navi.NaviFramePreview
 import com.example.map1.navi.NaviPerfStats
+import com.example.map1.navi.NaviTransport
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -13,8 +15,10 @@ import java.util.zip.CRC32
 /**
  * Dashboard projection sender for HoneyProtocol.
  *
- * Transport: L1 (0xAB / big-endian / CRC-16-ARC over payload only) carried by the
- * HMIS private service (0xFFC1 write, 0xFFC2 notify).
+ * Transport: L1 (0xAB / big-endian / CRC-16-ARC over payload only) carried by
+ * whatever [NaviTransport] the caller supplies -- the HMIS private service
+ * (0xFFC1 write, 0xFFC2 notify) on BLE, or an SPP/RFCOMM socket on Classic.
+ * Nothing below this line knows which.
  * Application: 0x10 file transfer, one JPEG frame = one file session:
  *
  *   BEGIN_REQ(total, chunk) -> BEGIN_RSP(status, chunk)
@@ -38,11 +42,17 @@ data class DeviceInfo(
     val requestedFps: Int,
 )
 
-class NaviBleFrameSender(
+class NaviFrameSender(
+    private val transport: NaviTransport = NaviBleTransport(),
     private val onStatus: (CastStatus) -> Unit = {},
     private val onState: (State) -> Unit = {},
 ) {
     enum class State { IDLE, OPENING, SENDING, ERROR }
+
+    init {
+        /* Inbound L1 frames arrive already reassembled by the transport. */
+        transport.onData = { bytes -> onNotify(bytes) }
+    }
 
     companion object {
         private const val TAG = "NaviBleSender"
@@ -70,6 +80,10 @@ class NaviBleFrameSender(
         private const val INFO_ID_FPS_REQ = 0x06
         private const val INFO_TIMEOUT_MS = 1200L
 
+    /** The device-info request is retried once; see queryDeviceInfo(). */
+    private const val INFO_ATTEMPTS = 2
+    private const val INFO_RETRY_DELAY_MS = 300L
+
         // L1 header bits (2.3.2)
         private const val L1_SYNC = 0xAB
         private const val L1_HDR = 8
@@ -86,6 +100,13 @@ class NaviBleFrameSender(
         private const val FAIL_VISIBLE_AFTER = 3
         /** No END_RSP within this window means the device is gone or wedged. */
         private const val END_RSP_TIMEOUT_MS = 1500L
+
+        /* The device aborts the 0x10 session when no DATA arrives for 10 s
+         * (NAVI_FILE_SESSION_TIMEOUT_MS) and a non-ERROR abort drops the GUI back
+         * to the QR page. An unchanged screen is therefore never skipped for
+         * longer than this: past the deadline the identical JPEG is resent, which
+         * costs one frame per window instead of the whole link. */
+        private const val KEEPALIVE_MS = 5_000L
         private const val BEGIN_TIMEOUT_MS = 3000L
 
         /* Sliding window: keep up to WINDOW L1 frames unacknowledged and never
@@ -126,6 +147,13 @@ class NaviBleFrameSender(
     private var agreedChunk = 0
     private var lastNaviSeq = -1
 
+    /** CRC32 of the JPEG last handed to the transport; -1 before the first frame. */
+    private var lastSentCrc = -1L
+    /** Frames skipped because the screen was byte-identical to the last send. */
+    private var skippedUnchanged = 0L
+    /** Wall-clock ms of the last JPEG handed to the transport, for [KEEPALIVE_MS]. */
+    private var lastSentMs = 0L
+
     /** Async session state: the BEGIN/END responses no longer gate the next frame. */
     @Volatile private var beginRejected = false
     @Volatile private var frameStartNs = 0L
@@ -147,7 +175,6 @@ class NaviBleFrameSender(
     private var fps = 5
     private var width = 400
     private var height = 480
-    private var quality = 45
 
     /** Device-side DATA chunk ceiling; overwritten by 0x2B when it arrives. */
     private var chunkCeiling = 241
@@ -159,19 +186,22 @@ class NaviBleFrameSender(
     // Public API
     // ═══════════════════════════════════════════════════════════════
 
-    fun start(w: Int, h: Int, fps: Int, qual: Int) {
+    fun start(w: Int, h: Int, fps: Int) {
         if (running.get()) return
-        width = w; height = h; this.fps = fps; quality = qual
+        width = w; height = h; this.fps = fps
 
         running.set(true)
         state = State.IDLE
         l1Seq.set(0)
         agreedChunk = 0
         lastNaviSeq = -1
+        lastSentCrc = -1L
+        skippedUnchanged = 0L
+        lastSentMs = 0L
 
         onStatus(CastStatus.Initializing)
 
-        if (VehicleBleManager.attPayload < DATA_OVERHEAD + 1) {
+        if (transport.maxPayload < DATA_OVERHEAD + 1) {
             onStatus(CastStatus.MtuTooSmall)
             state = State.ERROR
             onState(state)
@@ -183,7 +213,23 @@ class NaviBleFrameSender(
         onState(state)
         onStatus(CastStatus.Initializing)
         senderJob = scope.launch {
+            // SPP opens its socket here: the page + RFCOMM handshake blocks, so
+            // the transport hops to IO internally. On BLE the link is already up
+            // when start() is called and open() only reports readiness.
+            if (!transport.open()) {
+                onStatus(CastStatus.DeviceDisconnected)
+                state = State.ERROR
+                onState(state)
+                running.set(false)
+                return@launch
+            }
             queryDeviceInfo()
+            // The peripheral's own connection-parameter request lands right after
+            // connect and can cancel the high-priority scheduling Android had
+            // granted. Re-apply it now that the link has settled: the priority is
+            // what decides how many packets the controller packs into one
+            // connection event, and that is what bounds the stream.
+            transport.requestHighThroughput()
             onStatus(CastStatus.Started)
             frameLoop()
         }
@@ -196,6 +242,7 @@ class NaviBleFrameSender(
         scope.launch {
             sendMutex.withLock { sendAbort(0x00) }
         }
+        transport.close()
         state = State.IDLE
         onState(state)
         onStatus(CastStatus.Stopped)
@@ -213,15 +260,12 @@ class NaviBleFrameSender(
             val cycleStartMs = System.currentTimeMillis()
 
             // Link gone: say so instead of spinning on write failures forever.
-            when (val link = VehicleBleManager.state.value) {
-                is VehicleBleManager.State.Disconnected, is VehicleBleManager.State.Error -> {
-                    onStatus(CastStatus.DeviceDisconnected)
-                    running.set(false)
-                    state = State.IDLE
-                    onState(state)
-                    return
-                }
-                else -> Unit
+            if (!transport.isLinkUp()) {
+                onStatus(CastStatus.DeviceDisconnected)
+                running.set(false)
+                state = State.IDLE
+                onState(state)
+                return
             }
 
             // END_REQ delivered but the device never answered: it either died or the
@@ -239,7 +283,24 @@ class NaviBleFrameSender(
                 val frame = NaviFramePreview.latestFrame.value
                 if (frame != null && frame.seq != lastNaviSeq) {
                     lastNaviSeq = frame.seq
-                    sendFrame(frame.jpeg)
+                    // 只发变化帧: an unchanged screen re-encodes to a byte-identical
+                    // JPEG (the encoder is deterministic), so a CRC32 over the
+                    // compressed bytes is a free change detector -- no decode and no
+                    // pixel compare. Skipping here saves the whole BEGIN/DATA/END
+                    // session, not just the payload.
+                    val crc = CRC32().apply { update(frame.jpeg) }.value
+                    val staleMs = System.currentTimeMillis() - lastSentMs
+                    if (crc == lastSentCrc && staleMs < KEEPALIVE_MS) {
+                        skippedUnchanged++
+                        if (skippedUnchanged == 1L || skippedUnchanged % 50L == 0L) {
+                            Log.i(TAG, "unchanged frame seq=${frame.seq} skipped " +
+                                "(total $skippedUnchanged); device keeps the last map")
+                        }
+                    } else {
+                        lastSentCrc = crc
+                        lastSentMs = System.currentTimeMillis()
+                        sendFrame(frame.jpeg)
+                    }
                 }
             }
 
@@ -259,7 +320,7 @@ class NaviBleFrameSender(
         if (total == 0) return false
 
         return sendMutex.withLock {
-            val attMax = VehicleBleManager.attPayload
+            val attMax = transport.maxPayload
             val chunkMax = (attMax - DATA_OVERHEAD).coerceAtMost(chunkCeiling)
             if (chunkMax <= 0) return@withLock false
 
@@ -411,7 +472,7 @@ class NaviBleFrameSender(
     // Inbound notify (GATT thread) — parse L1 frames, stash 0x10 replies
     // ═══════════════════════════════════════════════════════════════
 
-    fun onNotify(charUuid: String, value: ByteArray) {
+    fun onNotify(value: ByteArray) {
         var idx = 0
         while (idx + L1_HDR <= value.size) {
             if ((value[idx].toInt() and 0xFF) != L1_SYNC) { idx++; continue }
@@ -431,7 +492,7 @@ class NaviBleFrameSender(
             } else if ((ctrl and L1_ACK_REQ) != 0) {
                 // Device never asks for ACKs on responses today, but honour it.
                 val ack = buildL1Frame(L1_CTRL_ACK, ByteArray(0), seq)
-                scope.launch { VehicleBleManager.writeCtrl(ack) }
+                scope.launch { transport.write(ack) }
             }
 
             if (len >= 5) {
@@ -485,6 +546,11 @@ class NaviBleFrameSender(
                             if (ms > 0) frameBytes * 1_000L / ms else frameBytes.toLong(),
                         )
                         NaviPerfStats.onSent(frameIdx, ms, 0)
+                        // Diagnosis hook: separates "the frame shrank" from "the
+                        // link got slower" -- kbps alone cannot tell them apart.
+                        val chunks = if (agreedChunk > 0) (frameBytes + agreedChunk - 1) / agreedChunk else 0
+                        Log.i(TAG, "frame ok bytes=$frameBytes chunk=$agreedChunk chunks=$chunks " +
+                            "ms=$ms perChunk=${if (chunks > 0) ms.toDouble() / chunks else 0.0}")
                         noteSuccess()
                     } else {
                         val err = if (v.size > 1) v[1].toInt() and 0xFF else 0
@@ -503,22 +569,39 @@ class NaviBleFrameSender(
      */
     private suspend fun queryDeviceInfo(): DeviceInfo? {
         deviceInfo?.let { return it }
-        val deferred = CompletableDeferred<DeviceInfo?>()
-        infoDeferred = deferred
-        if (!writeL1Data(buildL2(CMD_DATA, 1, KEY_INFO_REQ, ByteArray(0)))) {
+
+        // This is the first thing that ever writes, so it is also where a
+        // transport that is not up yet gets its chance: on BLE the link is
+        // already there (open() is a readiness check), on SPP this is the
+        // blocking RFCOMM connect.
+        if (!transport.isLinkUp() && !transport.open()) {
+            Log.w(TAG, "device info: transport not available")
+            return null
+        }
+
+        // Two attempts: right after the RFCOMM channel opens the device may not
+        // have routed its first L2 frame yet, and the request is lost. That race
+        // is what produced "device info: no answer" on the classic link.
+        repeat(INFO_ATTEMPTS) { attempt ->
+            if (attempt > 0) delay(INFO_RETRY_DELAY_MS)
+
+            val deferred = CompletableDeferred<DeviceInfo?>()
+            infoDeferred = deferred
+            if (!writeL1Data(buildL2(CMD_DATA, 1, KEY_INFO_REQ, ByteArray(0)))) {
+                infoDeferred = null
+                Log.w(TAG, "device info request write failed")
+                return null
+            }
+            val info = withTimeoutOrNull(INFO_TIMEOUT_MS) { deferred.await() }
             infoDeferred = null
-            Log.w(TAG, "device info request write failed")
-            return null
+            if (info != null) {
+                deviceInfo = info
+                applyDeviceInfo(info)
+                return info
+            }
         }
-        val info = withTimeoutOrNull(INFO_TIMEOUT_MS) { deferred.await() }
-        infoDeferred = null
-        if (info == null) {
-            Log.i(TAG, "device info: no answer, keeping ${width}x$height @${fps}fps q$quality")
-            return null
-        }
-        deviceInfo = info
-        applyDeviceInfo(info)
-        return info
+        Log.i(TAG, "device info: no answer, keeping ${width}x$height @${fps}fps")
+        return null
     }
 
     /**
@@ -526,6 +609,21 @@ class NaviBleFrameSender(
      * the caller can size the capture surface before the first frame exists.
      */
     suspend fun probeDeviceInfo(): DeviceInfo? = queryDeviceInfo()
+
+    /**
+     * Brings the transport up without starting a stream. The GATT carrier is
+     * already connected by the time the dashboard is usable, but the SPP carrier
+     * (a BT-only meter) only opens when someone asks for it -- and both
+     * [probeDeviceInfo] and [start] need it. Without this the area/FPS query
+     * times out and the capture falls back to the default size.
+     */
+    suspend fun ensureLink(): Boolean = withContext(Dispatchers.IO) {
+        if (transport.isLinkUp()) {
+            true
+        } else {
+            transport.open()
+        }
+    }
 
     private fun applyDeviceInfo(i: DeviceInfo) {
         if (i.width > 0 && i.height > 0 && (i.width != width || i.height != height)) {
@@ -539,8 +637,6 @@ class NaviBleFrameSender(
             fps = i.requestedFps
             Log.i(TAG, "device requests ${i.requestedFps}fps")
         }
-        // A single recommended quality replaced the old min/max pair.
-        if (i.quality in 10..100) quality = i.quality
         if (i.chunkMax > 0) chunkCeiling = i.chunkMax
         // 连接阶段也会调用一次（预握手），此时还没开始投屏，不必弹状态条。
         if (running.get()) onStatus(CastStatus.DeviceArea(width, height))
@@ -629,7 +725,7 @@ class NaviBleFrameSender(
     private suspend fun writeL1Data(payload: ByteArray, requestAck: Boolean = false): Boolean {
         val ctrl = if (requestAck) L1_ACK_REQ else 0x00
         val frame = buildL1Frame(ctrl, payload, l1Seq.getAndIncrement() and 0xFFFF)
-        return VehicleBleManager.writeCtrl(frame)
+        return transport.write(frame)
     }
 
     private fun buildDataFrame(seq: Int, jpeg: ByteArray, from: Int, to: Int): ByteArray {
@@ -700,3 +796,14 @@ class NaviBleFrameSender(
         buf[at + 3] = (v and 0xFF).toByte()
     }
 }
+
+/**
+ * The sender used to be BLE-only and is now transport agnostic, hence the
+ * class name. To project over Bluetooth Classic instead of GATT, build it with
+ * the SPP transport (the device runs an SPP server on channel 1):
+ *
+ *     val sender = NaviFrameSender(
+ *         transport = NaviSppTransport(context, meterMacAddress),
+ *         onStatus = { ... },
+ *     )
+ */

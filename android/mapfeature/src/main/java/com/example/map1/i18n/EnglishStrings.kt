@@ -31,6 +31,12 @@ object EnglishStrings : AppStrings {
     override fun bleConnected(modelId: String, address: String) = "BLE meter: connected $modelId ($address)"
     override fun bleNaviReady(modelId: String) = "BLE meter: casting ready $modelId"
     override fun bleDisconnected(address: String) = "BLE meter: $address disconnected"
+    override fun classicMeterSelected(address: String) =
+        "Classic meter: $address (connects when casting)"
+    override fun classicMeterFailed(address: String) =
+        "Classic meter: $address (connection failed, tap + Connect to retry)"
+    override fun classicMeterConnected(address: String) = "Classic meter: $address (connected)"
+    override fun classicMeterDisconnected(address: String) = "Classic meter: $address (disconnected)"
     override fun bleError(error: BleError) = "BLE meter: ${bleErrorText(error)}"
 
     override fun bleErrorText(error: BleError) = when (error) {
@@ -88,9 +94,11 @@ object EnglishStrings : AppStrings {
     override val presetLabel = "Presets"
     override fun zoomLabel(dpi: Int) = "Navi UI scale: $dpi (higher = smaller UI, 160 = original)"
     override val startBleCasting = "Cast over BLE"
+    override val startClassicCasting = "Cast over Classic"
     override val startWifiCasting = "Start virtual-display navigation (Wi-Fi)"
     override val startPreviewCasting = "Start virtual-display navigation (preview only)"
     override val endBleCasting = "Stop BLE casting"
+    override val endClassicCasting = "Stop Classic casting"
     override val endVirtualNavi = "Stop virtual-display navigation"
 
     override val previewDescription = "Cast JPG preview"
@@ -238,6 +246,15 @@ object EnglishStrings : AppStrings {
 
     override val addDeviceTitle = "Add device"
     override val showAllLabel = "Show all"
+    override val transportBle = "BLE"
+    override val transportClassic = "Classic"
+    override val classicScanHint =
+        "Classic (SPP) meter: pair with PIN 1234. No Bluetooth Low Energy required."
+    override val classicRuleFiltered = "Only classic meters named HMI-… are listed."
+    override val classicRuleShowAll =
+        "Showing every classic device. Troubleshooting only."
+    override val classicScanning = "Searching for classic Bluetooth meters…"
+    override val classicNone = "No classic meter found"
     override val ruleHintShowAll =
         "Showing every advertising device. Troubleshooting only: devices outside the filter rule are listed too."
     override val ruleHintFiltered =

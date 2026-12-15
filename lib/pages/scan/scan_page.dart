@@ -11,6 +11,7 @@ import '../../providers/ble_provider.dart';
 import '../../providers/current_app_provider.dart';
 import '../../services/jw/jw_scan_policy.dart';
 import '../../services/app_settings.dart';
+import '../../services/scan_filter_store.dart';
 import '../../services/system_settings.dart';
 import '../shared/app_drawer.dart';
 import 'scan_device_order.dart';
@@ -39,6 +40,13 @@ class ScanPage extends ConsumerStatefulWidget {
   /// results to devices belonging to this application.
   final String? requiredServiceUuid;
 
+  /// 额外的"快速过滤"词(eBadge 用「徽章」)。
+  ///
+  /// 这类设备的广播名以「徽章」开头(后面跟 4 位地址后缀),既不含 "eBadge" 也不含
+  /// "Watch"，默认过滤词会把它整批挡住。这个 chip 一键把过滤词换成它;取消选中
+  /// 恢复默认词。
+  final String? quickFilterTag;
+
   const ScanPage({
     super.key,
     this.defaultDeviceFilter = _kFallbackFilter,
@@ -51,6 +59,7 @@ class ScanPage extends ConsumerStatefulWidget {
     this.onDeviceSelected,
     this.onBrowseSavedHistory,
     this.requiredServiceUuid,
+    this.quickFilterTag,
   });
 
   @override
@@ -88,6 +97,7 @@ class _ScanPageState extends ConsumerState<ScanPage>
           _filter = _filterCtrl.text;
           _filterEdited = true;
         });
+        _persistFilter();
       }
     });
     _shakeCtl = AnimationController(
@@ -97,6 +107,10 @@ class _ScanPageState extends ConsumerState<ScanPage>
     // Reconcile scanning with the location-service state up front, then keep
     // watching it while this page is alive.
     Future.microtask(() async {
+      // **不要 await 读盘再开扫**：筛选条件是异步文件读，等它意味着开扫被推迟到
+      // 一次磁盘 IO 之后（测试里 100 ms 都等不到，实机上也是白等）。这里并行：
+      // 先按现有条件开扫，条件读回来再套用（套用后列表会刷新一次）。
+      _restoreFilter();
       await _checkLocationService();
       if (mounted && !_locationOff) {
         _bleNotifier.startScan(serviceUuid: widget.requiredServiceUuid);
@@ -108,12 +122,45 @@ class _ScanPageState extends ConsumerState<ScanPage>
     );
   }
 
+  /// 把上次的筛选条件读回来。只恢复**这一页真的显示**的开关 —— 页面没画出来的
+  /// 开关恢复了也无处体现，反而会在用户看不见的地方把设备滤掉。
+  Future<void> _restoreFilter() async {
+    final saved = await ScanFilterStore.load(widget.appTitle);
+    if (!mounted || saved == null) return;
+    if (saved.query != _filterCtrl.text) {
+      // 直接改控制器：它的 listener 会同步更新 _filter / _filterEdited。
+      _filterCtrl.text = saved.query;
+      // 从磁盘回来的值就是"用户设过的"，JW 的默认筛选因此要让位。
+      _filterEdited = true;
+    }
+    setState(() {
+      _onlyConnectable = saved.onlyConnectable;
+      if (widget.defaultOnlyNamed) _onlyNamed = saved.onlyNamed;
+      if (widget.defaultSortBySignal) _sortBySignal = saved.sortBySignal;
+    });
+  }
+
+  /// 记住当前条件（防抖在 store 里）。
+  void _persistFilter() {
+    ScanFilterStore.save(
+      widget.appTitle,
+      ScanFilterState(
+        query: _filter,
+        onlyConnectable: _onlyConnectable,
+        onlyNamed: _onlyNamed,
+        sortBySignal: _sortBySignal,
+      ),
+    );
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _locationPoll?.cancel();
     _shakeCtl.dispose();
     _filterCtrl.dispose();
+    // 防抖窗口里可能还有一次没落盘的改动，退出前补掉。
+    ScanFilterStore.flush();
     // Publish scan state after consumers finish unmounting. A synchronous
     // notifier update here can rebuild an already defunct sibling element.
     Future.microtask(() {
@@ -444,25 +491,43 @@ class _ScanPageState extends ConsumerState<ScanPage>
                 onSelected: (sel) =>
                     _filterCtrl.text = sel ? widget.defaultDeviceFilter : '',
               ),
+            if (widget.quickFilterTag != null &&
+                widget.quickFilterTag!.isNotEmpty)
+              _filterChip(
+                cs,
+                label: widget.quickFilterTag!,
+                selected: _filter.trim() == widget.quickFilterTag,
+                onSelected: (sel) => _filterCtrl.text =
+                    sel ? widget.quickFilterTag! : widget.defaultDeviceFilter,
+              ),
             _filterChip(
               cs,
               label: AppStrings.of(context).scanOnlyConnectable,
               selected: _onlyConnectable,
-              onSelected: (sel) => setState(() => _onlyConnectable = sel),
+              onSelected: (sel) {
+                setState(() => _onlyConnectable = sel);
+                _persistFilter();
+              },
             ),
             if (widget.defaultOnlyNamed)
               _filterChip(
                 cs,
                 label: AppStrings.of(context).scanOnlyNamed,
                 selected: _onlyNamed,
-                onSelected: (sel) => setState(() => _onlyNamed = sel),
+                onSelected: (sel) {
+                  setState(() => _onlyNamed = sel);
+                  _persistFilter();
+                },
               ),
             if (widget.defaultSortBySignal)
               _filterChip(
                 cs,
                 label: AppStrings.of(context).scanSortBySignal,
                 selected: _sortBySignal,
-                onSelected: (sel) => setState(() => _sortBySignal = sel),
+                onSelected: (sel) {
+                  setState(() => _sortBySignal = sel);
+                  _persistFilter();
+                },
               ),
           ],
         ),
