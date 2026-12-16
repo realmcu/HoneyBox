@@ -3,12 +3,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/ble_provider.dart';
 import '../../providers/current_app_provider.dart';
 import '../../providers/ota_in_progress_provider.dart';
+import '../../services/ota/ota_target.dart';
 import '../launcher/app_catalog.dart';
 import '../launcher/connected_app.dart';
 import '../scan/scan_page.dart';
 import 'watch_device_page.dart';
 import 'jw_device_page.dart';
 import 'jw_history_page.dart';
+
+/// The C18/8762D wristband firmware also exposes JW GATT services, but the
+/// Watch OTA entry lives on [WatchDevicePage]. Keep JW devices on [JwDevicePage]
+/// while routing the 8762D family to the Watch page.
+bool shouldUseWatchDevicePage(ConnectedDeviceInfo connected) =>
+    !connected.isJw || isWristband8762dDevice(connected.name);
 
 /// Watch 应用根：结构与 EBadgeAppRoot 一致。
 /// 返回 Launcher 时保留连接并清 currentApp，由 Launcher 展示连接状态。
@@ -48,13 +55,13 @@ class _WatchAppRootState extends ConsumerState<WatchAppRoot> {
         : null;
     final otaInProgress = ref.watch(otaInProgressProvider);
     final child = connected != null
-        ? connected.isJw
-            ? JwDevicePage(
-                deviceName: connected.name, deviceId: connected.deviceId)
-            : WatchDevicePage(
+        ? shouldUseWatchDevicePage(connected)
+            ? WatchDevicePage(
                 deviceName: connected.name,
                 deviceId: connected.deviceId,
               )
+            : JwDevicePage(
+                deviceName: connected.name, deviceId: connected.deviceId)
         : otaInProgress
             ? const Scaffold(body: Center(child: CircularProgressIndicator()))
             : ScanPage(

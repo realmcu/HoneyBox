@@ -87,6 +87,18 @@ void main() {
             query: 'Watch', isDefaultWatchFilter: false, device: wristband),
         isFalse);
   });
+  test('Watch default includes the C18 8762D wristband', () {
+    final wristband =
+        ScanDevice(deviceId: 'DC:23:54:11:5E:4B', name: 'C18', rssi: -60);
+    expect(
+        JwScanPolicy.matches(
+            query: 'Watch', isDefaultWatchFilter: true, device: wristband),
+        isTrue);
+    expect(
+        JwScanPolicy.matches(
+            query: 'Watch', isDefaultWatchFilter: false, device: wristband),
+        isFalse);
+  });
   test(
       'late name merges by ID and later empty advertising cannot erase identity or hint',
       () {
