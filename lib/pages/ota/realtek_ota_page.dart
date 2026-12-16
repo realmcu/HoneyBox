@@ -158,6 +158,7 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
   Future<void> _saveQueue = Future.value();
   bool _finishedReported = false;
   bool _requiresAppVersionPostcheck = true;
+  bool _silentOta = false;
   final Stopwatch _runClock = Stopwatch();
   final Stopwatch _transferClock = Stopwatch();
   Timer? _metricsTicker;
@@ -974,7 +975,11 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
             _ownership.owner != OtaOwner.ota) {
           throw StateError('OTA 会话已结束');
         }
-        await _platform.start(path);
+        final platform = _platform;
+        if (platform is Rtl87x3gOtaPlatform) {
+          platform.silentOta = _silentOta;
+        }
+        await platform.start(path);
       });
       if (!started && mounted) {
         _stopMetrics();
@@ -1201,6 +1206,18 @@ class _RealtekOtaPageState extends ConsumerState<RealtekOtaPage>
                           ? null
                           : _choose,
                       child: const Text('选择固件')),
+                  if (widget.target == OtaTarget.rtl87x3g)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _silentOta,
+                      onChanged: _running || _preparing
+                          ? null
+                          : (value) =>
+                              setState(() => _silentOta = value ?? false),
+                      title: const Text('静默升级'),
+                      subtitle: const Text('升级期间手表保持正常运行'),
+                    ),
                   FilledButton(
                       onPressed: !_running &&
                               !_preparing &&

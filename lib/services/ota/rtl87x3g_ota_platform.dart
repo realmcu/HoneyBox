@@ -91,6 +91,11 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
   bool _running = false;
   bool _closing = false;
 
+  /// Default false keeps the legacy normal OTA flow (FFD1 -> reboot into the
+  /// dedicated OTA firmware). When true, the DFU transfer runs on the existing
+  /// normal-mode connection (silent OTA).
+  bool silentOta = false;
+
   @override
   bool get supported =>
       !kIsWeb &&
@@ -176,9 +181,14 @@ final class Rtl87x3gOtaPlatform implements OtaPlatform {
   Future<void> _run(Rtl87x3gFirmwareImage image) async {
     final sessionId = _sessionId!;
     final noun = image.isUserData1 ? 'UI 资源' : '固件';
+    final silent = silentOta;
     try {
-      _emit(sessionId, message: '正在切换升级模式', ready: false);
-      await _switchToOtaMode();
+      if (silent) {
+        await _requestHighPriority();
+      } else {
+        _emit(sessionId, message: '正在切换升级模式', ready: false);
+        await _switchToOtaMode();
+      }
       final startPayload = Uint8List(32)
         ..setRange(0, rtl87x3gControlHeaderSize, image.controlHeader);
       await _command(
