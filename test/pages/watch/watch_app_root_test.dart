@@ -41,10 +41,7 @@ void main() {
   test('8762D wristband stays on WatchDevicePage even with JW services', () {
     expect(
         shouldUseWatchDevicePage(ConnectedDeviceInfo(
-            deviceId: 'DC:23:54:11:5E:4B',
-            name: 'C18',
-            mtu: 247,
-            isJw: true)),
+            deviceId: 'DC:23:54:11:5E:4B', name: 'C18', mtu: 247, isJw: true)),
         isTrue);
     expect(
         shouldUseWatchDevicePage(ConnectedDeviceInfo(
